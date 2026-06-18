@@ -69,28 +69,34 @@ if torch.cuda.is_available():
     print("GPU name:", torch.cuda.get_device_name(0))
 
 # ---------------------------------------------------------------------------
-# Ablation interface (four modules; baseline = old EdgeEmbedAttention)
+# Heterogeneous MoE: low-SNR Attention-Adapter + high-SNR MLP
 # ---------------------------------------------------------------------------
-# (2)(3)(4) Network ablation — relative to baseline, enable ONE new module at a time:
-#   baseline        : old EdgeEmbedAttention + D_0 residual + full H (Final_BGNN/Att)
-#   no_residual     : (2) remove D_0 residual in digital update
-#   user_user_agg   : (3) add UserUserAttention in digital update
-#   beamspace_edge  : (4) replace EdgeEmbed with 4-d beamspace edge features
-#   all_new         : all three new network modules together
+HETEROGENEOUS_EXPERTS = True
+EXPERT_SPECS = [
+    ('attention_adapter', {}),  # expert0: low SNR (paper label Pt <= p_th)
+    ('mlp', {}),                # expert1: high SNR (paper label Pt > p_th)
+]
+
+# Optional pretrained checkpoints (set path string to load before training)
+EXPERT0_PRETRAIN_CKPT = None
+EXPERT1_PRETRAIN_CKPT = None
+
+# Ablation interface (homogeneous experts only; ignored when HETEROGENEOUS_EXPERTS=True)
 ABLATION_MODE = 'baseline'
-
-# (1) Training strategy ablation — keep ABLATION_MODE='baseline' when isolating this:
-#   legacy      : single expert, MoE off, 100-epoch Update (Final_BGNN/Att style)
-#   new_3phase  : Expert(100) + Router(50) + Joint(50) MoE pipeline
-TRAINING_STRATEGY = 'legacy'
-
+TRAINING_STRATEGY = 'new_3phase'
 EXPERT_BACKBONE = 'edge_embed'
 EXPERT_ABLATION = resolve_ablation_config(ABLATION_MODE)
-RUN_TAG = ablation_run_tag(ABLATION_MODE)
-if TRAINING_STRATEGY == 'new_3phase':
-    RUN_TAG = RUN_TAG + '-MoE3Phase'
+
+if HETEROGENEOUS_EXPERTS:
+    RUN_TAG = 'Att+MLP'
+    if TRAINING_STRATEGY == 'new_3phase':
+        RUN_TAG = RUN_TAG + '-MoE3Phase'
 else:
-    RUN_TAG = RUN_TAG + '-Legacy'
+    RUN_TAG = ablation_run_tag(ABLATION_MODE)
+    if TRAINING_STRATEGY == 'new_3phase':
+        RUN_TAG = RUN_TAG + '-MoE3Phase'
+    else:
+        RUN_TAG = RUN_TAG + '-Legacy'
 
 # Legacy single-expert training
 num_Epoch, num_batch, batch_size = 100, 100, 32
@@ -154,10 +160,19 @@ MOE_WARMUP_EPOCHS = 0
 P_pow = 10**(SNR/10)
 num_cl, num_ray,  = 5, 2
 
+ROUTER_CKPT_TAG = 'Att+MLP' if HETEROGENEOUS_EXPERTS else 'homogeneous'
 ROUTER_PRETRAIN_CKPT = os.path.join(
     dir,
-    'router_pretrain_K%d-%d_RF%d-%d_SNR%d_%d.pth'
-    % (USER_RANGE[0], USER_RANGE[1], RF_RANGE[0], RF_RANGE[1], int(SNR_DB_RANGE[0]), int(SNR_DB_RANGE[1])),
+    'router_pretrain_%s_K%d-%d_RF%d-%d_SNR%d_%d.pth'
+    % (
+        ROUTER_CKPT_TAG,
+        USER_RANGE[0],
+        USER_RANGE[1],
+        RF_RANGE[0],
+        RF_RANGE[1],
+        int(SNR_DB_RANGE[0]),
+        int(SNR_DB_RANGE[1]),
+    ),
 )
 RETRAIN_ROUTER = False
 
@@ -184,26 +199,54 @@ codebook = DFT_codebook_generate(num_ant_per_chain).to(device = device_num)
 # loss_all = Update_Codebook(DNN, num_Epoch, num_batch, batch_size, num_user, num_ant, num_rf, SNR, codebook)
 hidden_channel = hidden_channel_generate_1(num_ant_per_chain, num_M).to(device=device_num)
 
-print('Ablation mode (network):', ABLATION_MODE)
-print('Expert ablation config:', EXPERT_ABLATION)
+print('Heterogeneous experts:', HETEROGENEOUS_EXPERTS)
+if HETEROGENEOUS_EXPERTS:
+    print('Expert specs:', EXPERT_SPECS)
+else:
+    print('Ablation mode (network):', ABLATION_MODE)
+    print('Expert ablation config:', EXPERT_ABLATION)
 print('Training strategy:', TRAINING_STRATEGY)
 print('Run tag:', RUN_TAG)
 
-DNN = build_moe_bgat(
-    num_ant_per_chain,
-    num_M,
-    num_iter,
-    P_pow,
-    hidden_channel,
-    expert_backbone=EXPERT_BACKBONE,
-    expert_ablation=EXPERT_ABLATION,
+_build_kwargs = dict(
     user_range=USER_RANGE,
     rf_range=RF_RANGE,
     snr_db_range=SNR_DB_RANGE,
     moe_warmup_epochs=MOE_WARMUP_EPOCHS,
-).to(device=device_num)
+)
+if HETEROGENEOUS_EXPERTS:
+    DNN = build_moe_bgat(
+        num_ant_per_chain,
+        num_M,
+        num_iter,
+        P_pow,
+        hidden_channel,
+        expert_specs=EXPERT_SPECS,
+        **_build_kwargs,
+    ).to(device=device_num)
+else:
+    DNN = build_moe_bgat(
+        num_ant_per_chain,
+        num_M,
+        num_iter,
+        P_pow,
+        hidden_channel,
+        expert_backbone=EXPERT_BACKBONE,
+        expert_ablation=EXPERT_ABLATION,
+        **_build_kwargs,
+    ).to(device=device_num)
+
+if EXPERT0_PRETRAIN_CKPT and os.path.isfile(EXPERT0_PRETRAIN_CKPT):
+    DNN.experts[0].load_state_dict(torch.load(EXPERT0_PRETRAIN_CKPT, map_location=device_num))
+    print('Loaded expert0 checkpoint:', EXPERT0_PRETRAIN_CKPT)
+if EXPERT1_PRETRAIN_CKPT and os.path.isfile(EXPERT1_PRETRAIN_CKPT):
+    DNN.experts[1].load_state_dict(torch.load(EXPERT1_PRETRAIN_CKPT, map_location=device_num))
+    print('Loaded expert1 checkpoint:', EXPERT1_PRETRAIN_CKPT)
+
 if hasattr(DNN.experts[0], 'ablation_summary'):
-    print('Expert backbone ablation:', DNN.experts[0].ablation_summary())
+    print('Expert0 ablation:', DNN.experts[0].ablation_summary())
+if hasattr(DNN.experts[1], 'ablation_summary'):
+    print('Expert1 ablation:', DNN.experts[1].ablation_summary())
 
 current_best_metric = float("-inf")
 _val_kwargs = dict(

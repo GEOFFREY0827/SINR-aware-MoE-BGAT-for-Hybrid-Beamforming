@@ -11,6 +11,36 @@ from expert_backbone import AblationExpertBackbone, AttentionExpertBackbone, res
 device_num = device_num_get()
 
 
+def _parse_expert_spec(expert_spec):
+    if isinstance(expert_spec, dict):
+        return expert_spec['name'], dict(expert_spec.get('kwargs', {}))
+    if isinstance(expert_spec, (list, tuple)):
+        name = expert_spec[0]
+        kwargs = dict(expert_spec[1]) if len(expert_spec) > 1 else {}
+        return name, kwargs
+    return str(expert_spec), {}
+
+
+def instantiate_expert_backbone(
+    expert_spec,
+    num_ant_per_chain,
+    num_M,
+    num_iter,
+    P_pow,
+    channel,
+    rf_max=8,
+    expert_ablation=None,
+):
+    name, extra_kwargs = _parse_expert_spec(expert_spec)
+    cls = resolve_expert_backbone(name)
+    kwargs = dict(extra_kwargs)
+    if cls is AblationExpertBackbone and expert_ablation:
+        kwargs.update(expert_ablation)
+    if cls in (AblationExpertBackbone, AttentionExpertBackbone):
+        kwargs.setdefault('rf_max', rf_max)
+    return cls(num_ant_per_chain, num_M, num_iter, P_pow, channel, **kwargs)
+
+
 class MoERouter(nn.Module):
     def __init__(self, hidden_channels=(16, 16)):
         super().__init__()
@@ -42,11 +72,9 @@ class MoE_BGAT(nn.Module):
         moe_warmup_epochs=50,
         expert_cls=None,
         expert_ablation=None,
+        expert_specs=None,
     ):
         super().__init__()
-        if expert_cls is None:
-            expert_cls = AblationExpertBackbone
-        self.expert_cls = expert_cls
         self.num_ant_per_chain = num_ant_per_chain
         self.num_M = num_M
         self.P_pow = P_pow
@@ -61,14 +89,39 @@ class MoE_BGAT(nn.Module):
         self.moe_warmup_epochs = int(moe_warmup_epochs)
         self.moe_enabled = False
         rf_max = int(rf_range[1]) if rf_range is not None else 8
-        expert_kwargs = {'rf_max': rf_max}
-        if expert_cls in (AblationExpertBackbone, AttentionExpertBackbone):
-            if expert_cls is AblationExpertBackbone and expert_ablation:
-                expert_kwargs.update(expert_ablation)
-        self.experts = nn.ModuleList([
-            expert_cls(num_ant_per_chain, num_M, num_iter, P_pow, channel, **expert_kwargs),
-            expert_cls(num_ant_per_chain, num_M, num_iter, P_pow, channel, **expert_kwargs),
-        ])
+
+        if expert_specs is not None:
+            self.heterogeneous = True
+            self.expert_specs = list(expert_specs)
+            self.expert_cls = None
+            self.experts = nn.ModuleList([
+                instantiate_expert_backbone(
+                    spec,
+                    num_ant_per_chain,
+                    num_M,
+                    num_iter,
+                    P_pow,
+                    channel,
+                    rf_max=rf_max,
+                    expert_ablation=expert_ablation,
+                )
+                for spec in self.expert_specs
+            ])
+        else:
+            self.heterogeneous = False
+            self.expert_specs = None
+            if expert_cls is None:
+                expert_cls = AblationExpertBackbone
+            self.expert_cls = expert_cls
+            expert_kwargs = {'rf_max': rf_max}
+            if expert_cls in (AblationExpertBackbone, AttentionExpertBackbone):
+                if expert_cls is AblationExpertBackbone and expert_ablation:
+                    expert_kwargs.update(expert_ablation)
+            self.experts = nn.ModuleList([
+                expert_cls(num_ant_per_chain, num_M, num_iter, P_pow, channel, **expert_kwargs),
+                expert_cls(num_ant_per_chain, num_M, num_iter, P_pow, channel, **expert_kwargs),
+            ])
+
         self.router = MoERouter(router_hidden_channels)
         self.load_balance_loss = None
         self.router_supervised_loss = None
@@ -88,7 +141,7 @@ class MoE_BGAT(nn.Module):
         self.moe_enabled = False
 
     def enable_moe(self, sync_experts=True):
-        if not self.moe_enabled and sync_experts:
+        if not self.moe_enabled and sync_experts and not self.heterogeneous:
             self.experts[1].load_state_dict(self.experts[0].state_dict())
         self.moe_enabled = True
 
@@ -198,8 +251,28 @@ def build_moe_bgat(
     hidden_channel,
     expert_backbone='edge_embed',
     expert_ablation=None,
+    expert_specs=None,
     **moe_kwargs,
 ):
+    if expert_specs is not None:
+        for idx, spec in enumerate(expert_specs):
+            name, _ = _parse_expert_spec(spec)
+            cls = resolve_expert_backbone(name)
+            print(
+                f"MoE expert{idx}: {name} "
+                f"({cls.__module__}.{cls.__name__})"
+            )
+        return MoE_BGAT(
+            num_ant_per_chain,
+            num_M,
+            num_iter,
+            P_pow,
+            hidden_channel,
+            expert_specs=expert_specs,
+            expert_ablation=expert_ablation,
+            **moe_kwargs,
+        )
+
     if isinstance(expert_backbone, str):
         expert_cls = resolve_expert_backbone(expert_backbone)
     else:

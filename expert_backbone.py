@@ -817,6 +817,10 @@ def ablation_run_tag(mode='baseline'):
 
 
 def resolve_expert_backbone(name):
+    if name == 'attention_adapter' and name not in EXPERT_BACKBONE_REGISTRY:
+        from attention_adapter_backbone import AttentionAdapterExpertBackbone
+
+        EXPERT_BACKBONE_REGISTRY[name] = AttentionAdapterExpertBackbone
     if name not in EXPERT_BACKBONE_REGISTRY:
         raise ValueError(
             f"Unknown expert_backbone={name!r}; choose from {list(EXPERT_BACKBONE_REGISTRY)}"
