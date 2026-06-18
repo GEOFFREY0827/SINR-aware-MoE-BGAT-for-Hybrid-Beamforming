@@ -69,6 +69,9 @@ if torch.cuda.is_available():
     print("GPU name:", torch.cuda.get_device_name(0))
 
 # ---------------------------------------------------------------------------
+# Branch Att+MLP — 备注：本分支为异构 MoE，expert0 使用 Attention-Adapter (Att)，
+# expert1 使用 baseline MLP expert backbone；低 SNR 走 Att，高 SNR 走 MLP。
+# ---------------------------------------------------------------------------
 # Heterogeneous MoE: low-SNR Attention-Adapter + high-SNR MLP
 # ---------------------------------------------------------------------------
 HETEROGENEOUS_EXPERTS = True
