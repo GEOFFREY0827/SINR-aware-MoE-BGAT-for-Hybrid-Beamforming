@@ -9,6 +9,7 @@ from datetime import datetime
 from BGNN_generate_channel import *
 from BGNN_global_value import *
 from MoE_BGAT import build_moe_bgat
+from expert_backbone import resolve_ablation_config, ablation_run_tag
 #from BGNN_graph_ZF import *
 # from BGNN_graph_CNN import *
 from BGNN_Train import *
@@ -67,11 +68,34 @@ print("CUDA version:", torch.version.cuda)
 if torch.cuda.is_available():
     print("GPU name:", torch.cuda.get_device_name(0))
 
-# MoE expert backbone: 'attention' = AttentionExpertBackbone, 'mlp' = MLPExpertBackbone
-EXPERT_BACKBONE = 'attention'
-RUN_TAG = 'Attention'
+# ---------------------------------------------------------------------------
+# Ablation interface (four modules; baseline = old EdgeEmbedAttention)
+# ---------------------------------------------------------------------------
+# (2)(3)(4) Network ablation — relative to baseline, enable ONE new module at a time:
+#   baseline        : old EdgeEmbedAttention + D_0 residual + full H (Final_BGNN/Att)
+#   no_residual     : (2) remove D_0 residual in digital update
+#   user_user_agg   : (3) add UserUserAttention in digital update
+#   beamspace_edge  : (4) replace EdgeEmbed with 4-d beamspace edge features
+#   all_new         : all three new network modules together
+ABLATION_MODE = 'baseline'
 
-# 三阶段训练：Expert(100) → Router(50) → Joint(50)
+# (1) Training strategy ablation — keep ABLATION_MODE='baseline' when isolating this:
+#   legacy      : single expert, MoE off, 100-epoch Update (Final_BGNN/Att style)
+#   new_3phase  : Expert(100) + Router(50) + Joint(50) MoE pipeline
+TRAINING_STRATEGY = 'legacy'
+
+EXPERT_BACKBONE = 'edge_embed'
+EXPERT_ABLATION = resolve_ablation_config(ABLATION_MODE)
+RUN_TAG = ablation_run_tag(ABLATION_MODE)
+if TRAINING_STRATEGY == 'new_3phase':
+    RUN_TAG = RUN_TAG + '-MoE3Phase'
+else:
+    RUN_TAG = RUN_TAG + '-Legacy'
+
+# Legacy single-expert training
+num_Epoch, num_batch, batch_size = 100, 100, 32
+
+# New 3-phase MoE training (only used when TRAINING_STRATEGY='new_3phase')
 EXPERT_PRETRAIN_EPOCHS = 100
 ROUTER_TRAIN_EPOCHS = 50
 JOINT_FINETUNE_EPOCHS = 50
@@ -82,6 +106,7 @@ JOINT_FINETUNE_LR = 1e-4
 JOINT_FINETUNE_ROUTER_LR = 5e-5
 JOINT_FINETUNE_TEMPERATURE = 1.5
 JOINT_MOE_BALANCE_WEIGHT = 0.0
+LEGACY_TRAIN_LR = 1e-3
 
 USER_RANGE = (2, 8)
 RF_RANGE = (3, 8)
@@ -108,7 +133,7 @@ EARLY_STOP_PATIENCE = None
 # 验证时在多个 SNR（dB）上分别评估；best 模型以各 SNR 验证均值的算术平均为准（覆�?-10�?0 dB�?
 VAL_SNR_DB_LIST = [-10, -5, 0, 5, 10]
 
-num_Epoch, num_batch, batch_size = 100, 100, 32
+# num_Epoch defined above with legacy training block
 # num_Epoch, num_batch, batch_size = 2, 2, 8
 # 参�?SNR（dB）：构�?DNN 初�?P_pow；若未设 val_snr_db_list 则验证也用该值。多 SNR 训练时常取区间中点�?
 SNR = 0
@@ -124,7 +149,7 @@ TRAIN_RATE_EMA_DECAY = 0.0
 MOE_BALANCE_WEIGHT = 0.0
 # MoE 显式空间分区损失权重：让 router 直接学习�?user/RF/SNR 输入空间切成两块
 MOE_PARTITION_WEIGHT = 0.0
-# 已去掉 Stage 1 expert 预热；MoE 从 expert 训练起即开启
+# MoE warmup only relevant for new_3phase; legacy keeps MoE disabled
 MOE_WARMUP_EPOCHS = 0
 P_pow = 10**(SNR/10)
 num_cl, num_ray,  = 5, 2
@@ -158,6 +183,12 @@ codebook = DFT_codebook_generate(num_ant_per_chain).to(device = device_num)
 # DNN = BiGraph_net_F_2(num_ant_per_chain, num_M, num_iter, P_pow, hidden_channel, codebook).to(device=device_num)
 # loss_all = Update_Codebook(DNN, num_Epoch, num_batch, batch_size, num_user, num_ant, num_rf, SNR, codebook)
 hidden_channel = hidden_channel_generate_1(num_ant_per_chain, num_M).to(device=device_num)
+
+print('Ablation mode (network):', ABLATION_MODE)
+print('Expert ablation config:', EXPERT_ABLATION)
+print('Training strategy:', TRAINING_STRATEGY)
+print('Run tag:', RUN_TAG)
+
 DNN = build_moe_bgat(
     num_ant_per_chain,
     num_M,
@@ -165,11 +196,14 @@ DNN = build_moe_bgat(
     P_pow,
     hidden_channel,
     expert_backbone=EXPERT_BACKBONE,
+    expert_ablation=EXPERT_ABLATION,
     user_range=USER_RANGE,
     rf_range=RF_RANGE,
     snr_db_range=SNR_DB_RANGE,
     moe_warmup_epochs=MOE_WARMUP_EPOCHS,
 ).to(device=device_num)
+if hasattr(DNN.experts[0], 'ablation_summary'):
+    print('Expert backbone ablation:', DNN.experts[0].ablation_summary())
 
 current_best_metric = float("-inf")
 _val_kwargs = dict(
@@ -194,113 +228,136 @@ _val_kwargs = dict(
     control_moe_by_epoch=False,
 )
 
-# ============================================================
-# Phase 1: Expert pretraining with paper-label hard routing
-# ============================================================
-print("\n========== Phase 1: Expert Pretraining (paper-label routing) ==========")
-DNN.enable_moe(sync_experts=False)
-for p in DNN.router.parameters():
-    p.requires_grad_(False)
-DNN.use_router_supervision = False
-DNN.force_paper_label_routing = True
 
-loss_experts = None
-if EXPERT_PRETRAIN_EPOCHS > 0:
-    loss_experts, current_best_metric = Update(
-        DNN,
-        EXPERT_PRETRAIN_EPOCHS,
+def run_legacy_training(dnn, best_metric):
+    """Old-style single-expert training (MoE disabled)."""
+    print("\n========== Legacy Training (single expert, MoE off) ==========")
+    dnn.disable_moe()
+    for p in dnn.parameters():
+        p.requires_grad_(True)
+    return Update(
+        dnn,
+        num_Epoch,
         num_batch,
         batch_size,
         SNR,
         moe_balance_weight=0.0,
         moe_partition_weight=0.0,
         router_supervised_weight=0.0,
-        lr=EXPERT_PRETRAIN_LR,
+        lr=LEGACY_TRAIN_LR,
         train_loss_mode="iter",
-        best_metric=current_best_metric,
+        best_metric=best_metric,
         **_val_kwargs,
     )
 
-# ============================================================
-# Phase 2: Router training with frozen experts (rate-based labels)
-# ============================================================
-print("\n========== Phase 2: Router Training (rate-based labels) ==========")
-DNN.force_paper_label_routing = False
-DNN.use_router_supervision = False
 
-router_loaded_from_ckpt = False
-if (not RETRAIN_ROUTER) and os.path.isfile(ROUTER_PRETRAIN_CKPT):
-    load_router_pretrained(DNN, ROUTER_PRETRAIN_CKPT)
-    router_loaded_from_ckpt = True
-    print("Loaded router checkpoint; skip Phase 2 rate-label training.")
-elif ROUTER_TRAIN_EPOCHS > 0:
-    Pretrain_Router_By_Expert_Rates(
-        DNN,
-        num_epochs=ROUTER_TRAIN_EPOCHS,
-        num_batches=num_batch,
-        batch_size=batch_size,
-        user_range=USER_RANGE,
-        rf_range=RF_RANGE,
-        snr_db_range=SNR_DB_RANGE,
-        num_ant_per_chain=num_ant_per_chain,
-        num_cl=num_cl,
-        num_ray=num_ray,
-        lr=ROUTER_TRAIN_LR,
+def run_new_3phase_training(dnn, best_metric):
+    """New MoE pipeline: Expert → Router → Joint."""
+    loss_experts = None
+    loss_joint = None
+
+    print("\n========== Phase 1: Expert Pretraining (paper-label routing) ==========")
+    dnn.enable_moe(sync_experts=False)
+    for p in dnn.router.parameters():
+        p.requires_grad_(False)
+    dnn.use_router_supervision = False
+    dnn.force_paper_label_routing = True
+
+    if EXPERT_PRETRAIN_EPOCHS > 0:
+        loss_experts, best_metric = Update(
+            dnn,
+            EXPERT_PRETRAIN_EPOCHS,
+            num_batch,
+            batch_size,
+            SNR,
+            moe_balance_weight=0.0,
+            moe_partition_weight=0.0,
+            router_supervised_weight=0.0,
+            lr=EXPERT_PRETRAIN_LR,
+            train_loss_mode="iter",
+            best_metric=best_metric,
+            **_val_kwargs,
+        )
+
+    print("\n========== Phase 2: Router Training (rate-based labels) ==========")
+    dnn.force_paper_label_routing = False
+    dnn.use_router_supervision = False
+
+    if (not RETRAIN_ROUTER) and os.path.isfile(ROUTER_PRETRAIN_CKPT):
+        load_router_pretrained(dnn, ROUTER_PRETRAIN_CKPT)
+        print("Loaded router checkpoint; skip Phase 2 rate-label training.")
+    elif ROUTER_TRAIN_EPOCHS > 0:
+        Pretrain_Router_By_Expert_Rates(
+            dnn,
+            num_epochs=ROUTER_TRAIN_EPOCHS,
+            num_batches=num_batch,
+            batch_size=batch_size,
+            user_range=USER_RANGE,
+            rf_range=RF_RANGE,
+            snr_db_range=SNR_DB_RANGE,
+            num_ant_per_chain=num_ant_per_chain,
+            num_cl=num_cl,
+            num_ray=num_ray,
+            lr=ROUTER_TRAIN_LR,
+        )
+        save_router_pretrained(
+            dnn,
+            ROUTER_PRETRAIN_CKPT,
+            user_range=USER_RANGE,
+            rf_range=RF_RANGE,
+            snr_db_range=SNR_DB_RANGE,
+        )
+
+    for p in dnn.router.parameters():
+        p.requires_grad_(False)
+
+    if JOINT_FINETUNE_EPOCHS > 0:
+        print("\n========== Phase 3: Joint Router + Expert Fine-Tuning ==========")
+        dnn.enable_moe(sync_experts=False)
+        dnn.force_paper_label_routing = False
+        dnn.use_router_supervision = False
+        for p in dnn.parameters():
+            p.requires_grad_(True)
+        dnn.router.temperature = float(JOINT_FINETUNE_TEMPERATURE)
+
+        loss_joint, best_metric = Update(
+            dnn,
+            JOINT_FINETUNE_EPOCHS,
+            num_batch,
+            batch_size,
+            SNR,
+            moe_balance_weight=JOINT_MOE_BALANCE_WEIGHT,
+            moe_partition_weight=0.0,
+            router_supervised_weight=0.0,
+            lr=JOINT_FINETUNE_LR,
+            router_lr=JOINT_FINETUNE_ROUTER_LR,
+            train_loss_mode="final_sum_rate",
+            best_metric=best_metric,
+            **_val_kwargs,
+        )
+        dnn.router.temperature = 1.0
+
+    return loss_experts, loss_joint, best_metric
+
+
+if TRAINING_STRATEGY == 'legacy':
+    loss_all, current_best_metric = run_legacy_training(DNN, current_best_metric)
+else:
+    if TRAINING_STRATEGY != 'new_3phase':
+        raise ValueError(
+            "TRAINING_STRATEGY must be 'legacy' or 'new_3phase', got %r" % TRAINING_STRATEGY
+        )
+    loss_experts, loss_joint, current_best_metric = run_new_3phase_training(
+        DNN, current_best_metric
     )
-    save_router_pretrained(
-        DNN,
-        ROUTER_PRETRAIN_CKPT,
-        user_range=USER_RANGE,
-        rf_range=RF_RANGE,
-        snr_db_range=SNR_DB_RANGE,
-    )
-
-for p in DNN.router.parameters():
-    p.requires_grad_(False)
-
-# ============================================================
-# Phase 3: Joint router + expert fine-tuning (final sum-rate)
-# ============================================================
-loss_joint = None
-if JOINT_FINETUNE_EPOCHS > 0:
-    print("\n========== Phase 3: Joint Router + Expert Fine-Tuning ==========")
-    DNN.enable_moe(sync_experts=False)
-    DNN.force_paper_label_routing = False
-    DNN.use_router_supervision = False
-    for p in DNN.parameters():
-        p.requires_grad_(True)
-    DNN.router.temperature = float(JOINT_FINETUNE_TEMPERATURE)
-
-    loss_joint, current_best_metric = Update(
-        DNN,
-        JOINT_FINETUNE_EPOCHS,
-        num_batch,
-        batch_size,
-        SNR,
-        moe_balance_weight=JOINT_MOE_BALANCE_WEIGHT,
-        moe_partition_weight=0.0,
-        router_supervised_weight=0.0,
-        lr=JOINT_FINETUNE_LR,
-        router_lr=JOINT_FINETUNE_ROUTER_LR,
-        train_loss_mode="final_sum_rate",
-        best_metric=current_best_metric,
-        **_val_kwargs,
-    )
-    DNN.router.temperature = 1.0
-
-loss_list = []
-
-if loss_experts is not None:
-    loss_list.append(loss_experts)
-
-if loss_joint is not None:
-    loss_list.append(loss_joint)
-
-
-if len(loss_list) == 0:
-    raise RuntimeError("No training phase was executed; check epoch settings.")
-
-loss_all = torch.cat(loss_list, dim=0)
+    loss_list = []
+    if loss_experts is not None:
+        loss_list.append(loss_experts)
+    if loss_joint is not None:
+        loss_list.append(loss_joint)
+    if len(loss_list) == 0:
+        raise RuntimeError("No training phase was executed; check epoch settings.")
+    loss_all = torch.cat(loss_list, dim=0)
 
 
 # torch.cuda.empty_cache()

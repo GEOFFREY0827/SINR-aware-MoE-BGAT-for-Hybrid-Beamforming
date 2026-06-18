@@ -75,6 +75,84 @@ def heff_user_rows_from_edge_feat(edge_feat, rf_max):
     return rows
 
 
+def _h_blocks(H, num_rf, npc):
+    batch_size, num_user, num_ant_2 = H.shape
+    num_ant = int(num_ant_2 / 2)
+    H_real_blk = H[:, :, :num_ant].reshape(batch_size, num_user, num_rf, npc)
+    H_imag_blk = H[:, :, num_ant:num_ant_2].reshape(batch_size, num_user, num_rf, npc)
+    h_local = torch.cat([H_real_blk, H_imag_blk], dim=-1).double()
+    return H_real_blk, H_imag_blk, h_local
+
+
+class EdgeEmbedAttention(nn.Module):
+    """Legacy edge attention: learned 64-d edge embed + M2K/K2M weights + global gate."""
+
+    def __init__(self, num_M, num_ant_per_chain, edge_dim=64):
+        super().__init__()
+        self.num_M = num_M
+        self.npc = num_ant_per_chain
+        self.edge_dim = edge_dim
+        d = edge_dim
+        in_dim = 2 * num_M + 2 * num_ant_per_chain
+        hid = max(128, edge_dim)
+        self.edge_mlp = Seq(
+            Lin(in_dim, hid).double().to(device=device_num),
+            ReLU().double().to(device=device_num),
+            Lin(hid, edge_dim).double().to(device=device_num),
+        )
+        self.Wq_m2k = Lin(d, d, bias=False).double().to(device=device_num)
+        self.Wk_m2k = Lin(d, d, bias=False).double().to(device=device_num)
+        self.Wq_k2m = Lin(d, d, bias=False).double().to(device=device_num)
+        self.Wk_k2m = Lin(d, d, bias=False).double().to(device=device_num)
+        self.scale = d ** -0.5
+        self.edge_gate_logit = Seq(
+            Lin(edge_dim, max(8, edge_dim // 2)).double().to(device=device_num),
+            ReLU().double().to(device=device_num),
+            Lin(max(8, edge_dim // 2), 1).double().to(device=device_num),
+        )
+        self.node_from_edge = Lin(edge_dim, num_M).double().to(device=device_num)
+
+    def forward(self, U, R, H, num_rf):
+        Bsz, K, _ = U.shape
+        Rf = int(num_rf)
+        _, _, hloc = _h_blocks(H, Rf, self.npc)
+        Ue = U.unsqueeze(2).expand(Bsz, K, Rf, self.num_M)
+        Re = R.unsqueeze(1).expand(Bsz, K, Rf, self.num_M)
+        x = torch.cat([Ue, Re, hloc.double()], dim=-1)
+        E = self.edge_mlp(x)
+
+        Qm, Km = self.Wq_m2k(E), self.Wk_m2k(E)
+        s_m2k = (Qm * Km).sum(dim=-1) * self.scale
+        w_m2k = Fnn.softmax(s_m2k, dim=2)
+
+        Qk, Kk = self.Wq_k2m(E), self.Wk_k2m(E)
+        s_k2m = (Qk * Kk).sum(dim=-1) * self.scale
+        w_k2m = Fnn.softmax(s_k2m, dim=1)
+
+        logit_g = self.edge_gate_logit(E).squeeze(-1)
+        w_g = Fnn.softmax(logit_g.reshape(Bsz, -1), dim=-1).reshape(Bsz, K, Rf)
+
+        wm = w_m2k * w_g
+        wm = wm / wm.sum(dim=2, keepdim=True).clamp_min(1e-9)
+        wk = w_k2m * w_g
+        wk = wk / wk.sum(dim=1, keepdim=True).clamp_min(1e-9)
+
+        nf = self.node_from_edge(E)
+        U_out = (wm.unsqueeze(-1) * nf).sum(dim=2)
+        R_out = (wk.unsqueeze(-1) * nf).sum(dim=1)
+        wr_for_rf = wk.permute(0, 2, 1)
+        return wm, wr_for_rf, U_out, R_out
+
+
+def _digital_channel_sizes(num_M, rf_max, use_user_user_attn, use_beamspace_edge_feat):
+    dim = 2 + int(num_M)
+    if use_user_user_attn:
+        dim += int(num_M)
+    if use_beamspace_edge_feat:
+        dim += 2 * int(rf_max)
+    return torch.tensor([dim, 200, 200], dtype=torch.float64, device=device_num)
+
+
 def _attention_channel_sizes(num_ant_per_chain, num_M, rf_max):
     user_channel = torch.tensor(
         [2 + num_M + EDGE_FEAT_DIM, 200, 200],
@@ -181,11 +259,18 @@ class User_message_generate(nn.Module):
             ]
         )
 
-    def forward(self, D, B, H=None, edge_feat=None, edge_ctx=None, agg=None):
+    def forward(self, D, B, H=None, edge_feat=None, edge_ctx=None, agg=None, w_m2k=None):
         batch_size, num_user = B.shape[0], B.shape[2]
         num_rf = B.shape[1]
         apc = self.num_ant_per_chain
-        B_norm = torch.sum(B, dim=1)
+
+        if w_m2k is not None:
+            B_norm = (
+                B.permute(0, 2, 1, 3)
+                * w_m2k.unsqueeze(-1).to(dtype=B.dtype, device=B.device)
+            ).sum(dim=2)
+        else:
+            B_norm = torch.sum(B, dim=1)
 
         if edge_feat is not None:
             edge_feat = edge_feat.to(dtype=D.dtype, device=D.device)
@@ -239,13 +324,16 @@ class Antenna_message_generate(nn.Module):
             ]
         )
 
-    def forward(self, C, F, H=None, edge_feat=None, edge_ctx=None, agg=None):
+    def forward(self, C, F, H=None, edge_feat=None, edge_ctx=None, agg=None, w_k2m=None):
         batch_size = C.shape[0]
         num_user = C.shape[1]
         num_rf = F.shape[2]
         apc = self.num_ant_per_chain
 
-        if agg is not None and edge_ctx is not None:
+        if w_k2m is not None:
+            w = w_k2m.to(dtype=C.dtype, device=C.device).unsqueeze(-1)
+            C_norm = (C.permute(0, 2, 1, 3) * w).sum(dim=2)
+        elif agg is not None and edge_ctx is not None:
             C_norm = agg.pool_c_over_user(C, edge_ctx)
         else:
             C_norm = torch.sum(C, dim=1)
@@ -297,11 +385,14 @@ class Analogue_update(nn.Module):
         self.weight_1 = torch.nn.Parameter(torch.FloatTensor(1), requires_grad=True)
         self.weight_1.data.fill_(1.0)
 
-    def forward(self, C, F, F_0, edge_ctx=None, agg=None):
+    def forward(self, C, F, F_0, edge_ctx=None, agg=None, w_k2m=None):
         batch_size = C.shape[0]
         num_rf = C.shape[2]
 
-        if agg is not None and edge_ctx is not None:
+        if w_k2m is not None:
+            w = w_k2m.to(dtype=C.dtype, device=C.device).unsqueeze(-1)
+            C_norm = (C.permute(0, 2, 1, 3) * w).sum(dim=2)
+        elif agg is not None and edge_ctx is not None:
             C_norm = agg.pool_c_over_user(C, edge_ctx)
         else:
             C_norm = torch.sum(C, dim=1)
@@ -322,12 +413,21 @@ class Analogue_update(nn.Module):
 
 
 class Digital_update(nn.Module):
-    def __init__(self, digital_channel, num_M, operation='mean', user_user_attn=None, rf_max=8):
+    def __init__(
+        self,
+        digital_channel,
+        num_M,
+        operation='mean',
+        user_user_attn=None,
+        rf_max=8,
+        use_digital_residual=True,
+    ):
         super().__init__()
         self.num_M = num_M
         self.rf_max = int(rf_max)
         self.digital_channel = _channel_dims(digital_channel)
         self.user_user_attn = user_user_attn
+        self.use_digital_residual = bool(use_digital_residual)
         self.mlp = MLP(digital_channel)
         self.mlp = Seq(
             *[
@@ -339,10 +439,16 @@ class Digital_update(nn.Module):
             ]
         )
 
-    def forward(self, D, B, P_pow_normalized, D_0, heff_rows=None):
+    def forward(self, D, B, P_pow_normalized, D_0, heff_rows=None, w_m2k=None):
         batch_size = B.shape[0]
         num_user = B.shape[2]
-        B_norm = torch.sum(B, dim=1)
+
+        if w_m2k is not None:
+            B_kr = B.permute(0, 2, 1, 3)
+            w = w_m2k.unsqueeze(-1).to(dtype=B_kr.dtype, device=B_kr.device)
+            B_norm = (w * B_kr).sum(dim=2)
+        else:
+            B_norm = torch.sum(B, dim=1)
 
         feat_parts = [D, B_norm]
         if self.user_user_attn is not None:
@@ -354,8 +460,30 @@ class Digital_update(nn.Module):
         data_input = feat.reshape(batch_size * num_user, self.digital_channel[0])
         dat_output = self.mlp(data_input)
         D_temp = dat_output.view(batch_size, num_user, 2)
-        D_sum = torch.sum(D_temp, dim=1, keepdim=True)
-        return P_pow_normalized * (D_temp / D_sum)
+
+        if self.use_digital_residual:
+            D0 = D_0.to(dtype=D_temp.dtype, device=D_temp.device)
+            X = D_temp + D0
+        else:
+            X = D_temp
+
+        D_sum = torch.sum(X, dim=1, keepdim=True).clamp_min(1e-30)
+        D_out = X / D_sum
+
+        pn = P_pow_normalized
+        if not isinstance(pn, torch.Tensor):
+            pn = torch.as_tensor(pn, dtype=D_out.dtype, device=D_out.device)
+        else:
+            pn = pn.to(dtype=D_out.dtype, device=D_out.device)
+        if pn.ndim == 0 or pn.numel() == 1:
+            D_out = D_out * pn
+        elif pn.dim() == 1 and pn.shape[0] == batch_size:
+            D_out = D_out * pn.view(batch_size, 1, 1)
+        else:
+            while pn.dim() < D_out.dim():
+                pn = pn.unsqueeze(-1)
+            D_out = D_out * pn
+        return D_out
 
 
 def W_generate(C):
@@ -435,6 +563,140 @@ class MLPExpertBackbone(nn.Module):
         return F_2, V, Rate_iter, D
 
 
+class AblationExpertBackbone(nn.Module):
+    """
+    Unified expert backbone for ablation studies.
+
+    Baseline (all flags off): EdgeEmbedAttention + full H in MLP + D_0 residual.
+    Individual new modules can be toggled via constructor kwargs.
+    """
+
+    def __init__(
+        self,
+        num_ant_per_chain,
+        num_M,
+        num_iter,
+        P_pow,
+        channel,
+        rf_max=8,
+        edge_dim=64,
+        use_beamspace_edge_feat=False,
+        use_user_user_attn=False,
+        use_digital_residual=True,
+    ):
+        super().__init__()
+        self.num_ant_per_chain = num_ant_per_chain
+        self.num_M = num_M
+        self.P_pow = P_pow
+        self.num_iter = num_iter
+        self.rf_max = int(rf_max)
+        self.use_beamspace_edge_feat = bool(use_beamspace_edge_feat)
+        self.use_user_user_attn = bool(use_user_user_attn)
+        self.use_digital_residual = bool(use_digital_residual)
+
+        self.analogue_channel = _channel_dims(channel[2, :])
+        if self.use_beamspace_edge_feat:
+            user_channel, antenna_channel, _ = _attention_channel_sizes(
+                num_ant_per_chain, num_M, self.rf_max
+            )
+            self.user_channel = _channel_dims(user_channel)
+            self.antenna_channel = _channel_dims(antenna_channel)
+        else:
+            self.user_channel = _channel_dims(channel[0, :])
+            self.antenna_channel = _channel_dims(channel[1, :])
+            self.edge_attn = EdgeEmbedAttention(num_M, num_ant_per_chain, edge_dim=edge_dim)
+
+        digital_channel = _digital_channel_sizes(
+            num_M,
+            self.rf_max,
+            self.use_user_user_attn,
+            self.use_beamspace_edge_feat,
+        )
+        self.digital_channel = _channel_dims(digital_channel)
+
+        self.agg_attn = AggAttention(pseudo_dim=EDGE_FEAT_DIM, hid_dim=32) if self.use_beamspace_edge_feat else None
+        self.user_user_attn = (
+            UserUserAttention(feat_dim=num_M, hid_dim=32) if self.use_user_user_attn else None
+        )
+        self.C_func = User_message_generate(self.num_ant_per_chain, self.user_channel, num_M)
+        self.B_func = Antenna_message_generate(self.num_ant_per_chain, self.antenna_channel, num_M)
+        self.F_func = Analogue_update(num_ant_per_chain, self.analogue_channel, num_M)
+        self.D_func = Digital_update(
+            self.digital_channel,
+            num_M,
+            user_user_attn=self.user_user_attn,
+            rf_max=self.rf_max,
+            use_digital_residual=self.use_digital_residual,
+        )
+
+    def ablation_summary(self):
+        return (
+            f"beamspace_edge={self.use_beamspace_edge_feat}, "
+            f"user_user_agg={self.use_user_user_attn}, "
+            f"digital_residual={self.use_digital_residual}"
+        )
+
+    def forward(self, H, F_1, num_rf, P_pow=None):
+        batch_size, num_user, num_ant_2 = H.shape
+        num_ant = int(num_ant_2 / 2)
+        apc = self.num_ant_per_chain
+        P = float(self.P_pow if P_pow is None else P_pow)
+        Rf = int(num_rf)
+        dev = H.device
+
+        D = (P / (num_user * self.num_ant_per_chain)) * torch.ones(
+            [batch_size, num_user, 2], dtype=torch.float64, device=dev
+        )
+        D_0 = D
+        F_init = torch.stack([F_1[:, nr * apc: (nr + 1) * apc, nr] for nr in range(Rf)], dim=2)
+        F = torch.cat([F_init.real, F_init.imag], dim=1)
+        F_0 = F
+        B = torch.randn([batch_size, Rf, num_user, self.num_M], dtype=torch.float64, device=dev)
+        Rate_iter = torch.zeros([batch_size, 2, self.num_iter], dtype=torch.float64, device=dev)
+
+        U = torch.zeros(batch_size, num_user, self.num_M, dtype=torch.float64, device=dev)
+        R_st = torch.zeros(batch_size, Rf, self.num_M, dtype=torch.float64, device=dev)
+
+        for ni in np.arange(0, self.num_iter):
+            if self.use_beamspace_edge_feat:
+                edge_feat = beamspace_edge_feat(H, F, apc, Rf)
+                C = self.C_func(D, B, edge_feat=edge_feat)
+                F = self.F_func(C, F, F_0, edge_ctx=edge_feat, agg=self.agg_attn)
+                Rate_1 = Sum_rate_cal(H, F, D, self.num_ant_per_chain, num_ant, num_ant_2)[2]
+                Rate_iter[:, 0, ni] = Rate_1.squeeze()
+                B = self.B_func(C, F, edge_feat=edge_feat, edge_ctx=edge_feat, agg=self.agg_attn)
+                edge_feat_d = beamspace_edge_feat(H, F, apc, Rf)
+                heff_rows = heff_user_rows_from_edge_feat(edge_feat_d, self.rf_max)
+                D = self.D_func(
+                    D,
+                    B,
+                    P / self.num_ant_per_chain,
+                    D_0,
+                    heff_rows=heff_rows,
+                )
+            else:
+                wm, wr, U, R_st = self.edge_attn(U, R_st, H, Rf)
+                wm_t = wm.to(dtype=B.dtype, device=B.device)
+                wr_t = wr.to(dtype=B.dtype, device=B.device)
+                C = self.C_func(D, B, H, w_m2k=wm_t)
+                F = self.F_func(C, F, F_0, w_k2m=wr_t)
+                Rate_1 = Sum_rate_cal(H, F, D, self.num_ant_per_chain, num_ant, num_ant_2)[2]
+                Rate_iter[:, 0, ni] = Rate_1.squeeze()
+                B = self.B_func(C, F, H, w_k2m=wr_t)
+                D = self.D_func(
+                    D,
+                    B,
+                    P / self.num_ant_per_chain,
+                    D_0,
+                    w_m2k=wm_t,
+                )
+
+            F_2, V, Rate_2 = Sum_rate_cal(H, F, D, self.num_ant_per_chain, num_ant, num_ant_2)
+            Rate_iter[:, 1, ni] = Rate_2.squeeze()
+
+        return F_2, V, Rate_iter, D
+
+
 class AttentionExpertBackbone(nn.Module):
     """BGNN expert with beamspace edge features, RF->User attention, and user-user D update."""
 
@@ -462,6 +724,7 @@ class AttentionExpertBackbone(nn.Module):
             num_M,
             user_user_attn=self.user_user_attn,
             rf_max=self.rf_max,
+            use_digital_residual=False,
         )
 
     def forward(self, H, F_1, num_rf, P_pow=None):
@@ -499,8 +762,58 @@ class AttentionExpertBackbone(nn.Module):
 
 EXPERT_BACKBONE_REGISTRY = {
     'mlp': MLPExpertBackbone,
+    'edge_embed': AblationExpertBackbone,
+    'ablation': AblationExpertBackbone,
     'attention': AttentionExpertBackbone,
 }
+
+# Baseline = old EdgeEmbedAttention; each key enables ONE new module for ablation.
+ABLATION_PRESETS = {
+    'baseline': {
+        'use_beamspace_edge_feat': False,
+        'use_user_user_attn': False,
+        'use_digital_residual': True,
+    },
+    'no_residual': {
+        'use_beamspace_edge_feat': False,
+        'use_user_user_attn': False,
+        'use_digital_residual': False,
+    },
+    'user_user_agg': {
+        'use_beamspace_edge_feat': False,
+        'use_user_user_attn': True,
+        'use_digital_residual': True,
+    },
+    'beamspace_edge': {
+        'use_beamspace_edge_feat': True,
+        'use_user_user_attn': False,
+        'use_digital_residual': True,
+    },
+    'all_new': {
+        'use_beamspace_edge_feat': True,
+        'use_user_user_attn': True,
+        'use_digital_residual': False,
+    },
+}
+
+
+def resolve_ablation_config(mode='baseline'):
+    if mode not in ABLATION_PRESETS:
+        raise ValueError(
+            f"Unknown ablation mode={mode!r}; choose from {list(ABLATION_PRESETS)}"
+        )
+    return dict(ABLATION_PRESETS[mode])
+
+
+def ablation_run_tag(mode='baseline'):
+    tags = {
+        'baseline': 'Abl-Baseline',
+        'no_residual': 'Abl-NoResidual',
+        'user_user_agg': 'Abl-UserUserAgg',
+        'beamspace_edge': 'Abl-BeamspaceEdge',
+        'all_new': 'Abl-AllNew',
+    }
+    return tags.get(mode, f'Abl-{mode}')
 
 
 def resolve_expert_backbone(name):

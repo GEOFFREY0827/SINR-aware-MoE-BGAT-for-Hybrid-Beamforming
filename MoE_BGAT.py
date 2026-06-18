@@ -6,7 +6,7 @@ import torch.nn.functional as Fnn
 from torch.nn import Sequential as Seq, Linear as Lin, ReLU
 
 from BGNN_global_value import device_num_get
-from expert_backbone import AttentionExpertBackbone, resolve_expert_backbone
+from expert_backbone import AblationExpertBackbone, AttentionExpertBackbone, resolve_expert_backbone
 
 device_num = device_num_get()
 
@@ -41,10 +41,11 @@ class MoE_BGAT(nn.Module):
         router_hidden_channels=(16, 16),
         moe_warmup_epochs=50,
         expert_cls=None,
+        expert_ablation=None,
     ):
         super().__init__()
         if expert_cls is None:
-            expert_cls = AttentionExpertBackbone
+            expert_cls = AblationExpertBackbone
         self.expert_cls = expert_cls
         self.num_ant_per_chain = num_ant_per_chain
         self.num_M = num_M
@@ -60,7 +61,10 @@ class MoE_BGAT(nn.Module):
         self.moe_warmup_epochs = int(moe_warmup_epochs)
         self.moe_enabled = False
         rf_max = int(rf_range[1]) if rf_range is not None else 8
-        expert_kwargs = dict(rf_max=rf_max) if expert_cls is AttentionExpertBackbone else {}
+        expert_kwargs = {'rf_max': rf_max}
+        if expert_cls in (AblationExpertBackbone, AttentionExpertBackbone):
+            if expert_cls is AblationExpertBackbone and expert_ablation:
+                expert_kwargs.update(expert_ablation)
         self.experts = nn.ModuleList([
             expert_cls(num_ant_per_chain, num_M, num_iter, P_pow, channel, **expert_kwargs),
             expert_cls(num_ant_per_chain, num_M, num_iter, P_pow, channel, **expert_kwargs),
@@ -192,7 +196,8 @@ def build_moe_bgat(
     num_iter,
     P_pow,
     hidden_channel,
-    expert_backbone='attention',
+    expert_backbone='edge_embed',
+    expert_ablation=None,
     **moe_kwargs,
 ):
     if isinstance(expert_backbone, str):
@@ -210,5 +215,6 @@ def build_moe_bgat(
         P_pow,
         hidden_channel,
         expert_cls=expert_cls,
+        expert_ablation=expert_ablation,
         **moe_kwargs,
     )
