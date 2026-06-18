@@ -1,0 +1,27 @@
+Training log file: ./BGNN_performance/train_20260618_134548.log
+Using device: 0
+CUDA available: True
+CUDA version: 12.1
+GPU name: NVIDIA GeForce RTX 4090
+MoE expert backbone: attention (expert_backbone.AttentionExpertBackbone)
+Traceback (most recent call last):
+  File "/data/home/zhaojianProf_xiejichen/zhaojianProf_yanghaoran/SINR-aware-MoE-BGAT-for-Hybrid-Beamforming/BGNN_main.py", line 170, in <module>
+    DNN = build_moe_bgat(
+  File "/data/home/zhaojianProf_xiejichen/zhaojianProf_yanghaoran/SINR-aware-MoE-BGAT-for-Hybrid-Beamforming/MoE_BGAT.py", line 206, in build_moe_bgat
+    return MoE_BGAT(
+  File "/data/home/zhaojianProf_xiejichen/zhaojianProf_yanghaoran/SINR-aware-MoE-BGAT-for-Hybrid-Beamforming/MoE_BGAT.py", line 65, in __init__
+    expert_cls(num_ant_per_chain, num_M, num_iter, P_pow, channel, **expert_kwargs),
+  File "/data/home/zhaojianProf_xiejichen/zhaojianProf_yanghaoran/SINR-aware-MoE-BGAT-for-Hybrid-Beamforming/expert_backbone.py", line 449, in __init__
+    self.C_func = User_message_generate(self.num_ant_per_chain, self.user_channel, num_M)
+  File "/data/home/zhaojianProf_xiejichen/zhaojianProf_yanghaoran/SINR-aware-MoE-BGAT-for-Hybrid-Beamforming/expert_backbone.py", line 165, in __init__
+    self.mlp = MLP(user_channel)
+  File "/data/home/zhaojianProf_xiejichen/zhaojianProf_yanghaoran/SINR-aware-MoE-BGAT-for-Hybrid-Beamforming/expert_backbone.py", line 149, in MLP
+    *[
+  File "/data/home/zhaojianProf_xiejichen/zhaojianProf_yanghaoran/SINR-aware-MoE-BGAT-for-Hybrid-Beamforming/expert_backbone.py", line 151, in <listcomp>
+    Lin(channels[i - 1], channels[i]).double().to(device=device_num),
+  File "/data/home/zhaojianProf_xiejichen/anaconda3/envs/BGNN_yang/lib/python3.9/site-packages/torch/nn/modules/linear.py", line 106, in __init__
+    torch.empty((out_features, in_features), **factory_kwargs)
+TypeError: empty() received an invalid combination of arguments - got (tuple, dtype=NoneType, device=NoneType), but expected one of:
+ * (tuple of ints size, *, tuple of names names, torch.memory_format memory_format = None, torch.dtype dtype = None, torch.layout layout = None, torch.device device = None, bool pin_memory = False, bool requires_grad = False)
+ * (tuple of ints size, *, torch.memory_format memory_format = None, Tensor out = None, torch.dtype dtype = None, torch.layout layout = None, torch.device device = None, bool pin_memory = False, bool requires_grad = False)
+

@@ -37,7 +37,8 @@ def beamspace_edge_feat(H, F, num_ant_per_chain, num_rf):
     heff_norm_sq = (H_eff.abs() ** 2).clamp_min(0.0)
 
     f_norm_sq = torch.sum(F_rf.abs() ** 2, dim=-1, keepdim=True).clamp_min(1e-12)
-    proj = F_rf.unsqueeze(1) * (H_eff / f_norm_sq.squeeze(-1)).unsqueeze(-1)
+    scale = H_eff.unsqueeze(-1) / f_norm_sq.unsqueeze(1)
+    proj = F_rf.unsqueeze(1) * scale
     h_res = H_blk - proj
     res_norm = torch.sqrt(torch.sum(h_res.abs() ** 2, dim=-1).clamp_min(0.0))
     h_norm = torch.sqrt(h_norm_sq)
@@ -144,14 +145,21 @@ class UserUserAttention(nn.Module):
         return torch.bmm(w, s)
 
 
+def _channel_dims(channels):
+    if isinstance(channels, torch.Tensor):
+        return [int(x) for x in channels.tolist()]
+    return [int(x) for x in channels]
+
+
 def MLP(channels, batch_norm=True):
+    dims = _channel_dims(channels)
     return Seq(
         *[
             Seq(
-                Lin(channels[i - 1], channels[i]).double().to(device=device_num),
+                Lin(dims[i - 1], dims[i]).double().to(device=device_num),
                 ReLU().double().to(device=device_num),
             )
-            for i in range(1, len(channels))
+            for i in range(1, len(dims))
         ]
     )
 
@@ -161,13 +169,13 @@ class User_message_generate(nn.Module):
         super().__init__()
         self.num_ant_per_chain = num_ant_per_chain
         self.num_M = num_M
-        self.user_channel = user_channel
+        self.user_channel = _channel_dims(user_channel)
         self.mlp = MLP(user_channel)
         self.mlp = Seq(
             *[
                 self.mlp,
                 Seq(
-                    Lin(user_channel[len(user_channel) - 1], num_M).double().to(device=device_num),
+                    Lin(self.user_channel[-1], num_M).double().to(device=device_num),
                     Tanh().double().to(device=device_num),
                 ),
             ]
@@ -219,13 +227,13 @@ class Antenna_message_generate(nn.Module):
         super().__init__()
         self.num_ant_per_chain = num_ant_per_chain
         self.num_M = num_M
-        self.antenna_channel = antenna_channel
+        self.antenna_channel = _channel_dims(antenna_channel)
         self.mlp = MLP(antenna_channel)
         self.mlp = Seq(
             *[
                 self.mlp,
                 Seq(
-                    Lin(antenna_channel[len(antenna_channel) - 1], num_M).double().to(device=device_num),
+                    Lin(self.antenna_channel[-1], num_M).double().to(device=device_num),
                     Tanh().double().to(device=device_num),
                 ),
             ]
@@ -275,13 +283,13 @@ class Analogue_update(nn.Module):
         super().__init__()
         self.num_ant_per_chain = num_ant_per_chain
         self.num_M = num_M
-        self.analogue_channel = analogue_channel
+        self.analogue_channel = _channel_dims(analogue_channel)
         self.mlp = MLP(analogue_channel)
         self.mlp = Seq(
             *[
                 self.mlp,
                 Seq(
-                    Lin(analogue_channel[len(analogue_channel) - 1], 2 * num_ant_per_chain).double().to(device=device_num),
+                    Lin(self.analogue_channel[-1], 2 * num_ant_per_chain).double().to(device=device_num),
                     Tanh().double().to(device=device_num),
                 ),
             ]
@@ -318,14 +326,14 @@ class Digital_update(nn.Module):
         super().__init__()
         self.num_M = num_M
         self.rf_max = int(rf_max)
-        self.digital_channel = digital_channel
+        self.digital_channel = _channel_dims(digital_channel)
         self.user_user_attn = user_user_attn
         self.mlp = MLP(digital_channel)
         self.mlp = Seq(
             *[
                 self.mlp,
                 Seq(
-                    Lin(digital_channel[len(digital_channel) - 1], 2).double().to(device=device_num),
+                    Lin(self.digital_channel[-1], 2).double().to(device=device_num),
                     Sigmoid().double().to(device=device_num),
                 ),
             ]
@@ -389,10 +397,10 @@ class MLPExpertBackbone(nn.Module):
         self.num_M = num_M
         self.P_pow = P_pow
         self.num_iter = num_iter
-        self.user_channel = channel[0, :]
-        self.antenna_channel = channel[1, :]
-        self.analogue_channel = channel[2, :]
-        self.digital_channel = channel[3, :]
+        self.user_channel = _channel_dims(channel[0, :])
+        self.antenna_channel = _channel_dims(channel[1, :])
+        self.analogue_channel = _channel_dims(channel[2, :])
+        self.digital_channel = _channel_dims(channel[3, :])
         self.C_func = User_message_generate(self.num_ant_per_chain, self.user_channel, num_M)
         self.B_func = Antenna_message_generate(self.num_ant_per_chain, self.antenna_channel, num_M)
         self.F_func = Analogue_update(num_ant_per_chain, self.analogue_channel, num_M)
@@ -437,20 +445,20 @@ class AttentionExpertBackbone(nn.Module):
         self.P_pow = P_pow
         self.num_iter = num_iter
         self.rf_max = int(rf_max)
-        self.analogue_channel = channel[2, :]
+        self.analogue_channel = _channel_dims(channel[2, :])
         user_channel, antenna_channel, digital_channel = _attention_channel_sizes(
             num_ant_per_chain, num_M, self.rf_max
         )
-        self.user_channel = user_channel
-        self.antenna_channel = antenna_channel
-        self.digital_channel = digital_channel
+        self.user_channel = _channel_dims(user_channel)
+        self.antenna_channel = _channel_dims(antenna_channel)
+        self.digital_channel = _channel_dims(digital_channel)
         self.agg_attn = AggAttention(pseudo_dim=EDGE_FEAT_DIM, hid_dim=32)
         self.user_user_attn = UserUserAttention(feat_dim=num_M, hid_dim=32)
         self.C_func = User_message_generate(self.num_ant_per_chain, self.user_channel, num_M)
         self.B_func = Antenna_message_generate(self.num_ant_per_chain, self.antenna_channel, num_M)
         self.F_func = Analogue_update(num_ant_per_chain, self.analogue_channel, num_M)
         self.D_func = Digital_update(
-            digital_channel,
+            self.digital_channel,
             num_M,
             user_user_attn=self.user_user_attn,
             rf_max=self.rf_max,

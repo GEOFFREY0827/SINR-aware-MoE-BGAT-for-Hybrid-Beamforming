@@ -1,0 +1,40 @@
+Training log file: ./BGNN_performance/train_20260618_140557.log
+Using device: 0
+CUDA available: True
+CUDA version: 12.1
+GPU name: NVIDIA GeForce RTX 4090
+MoE expert backbone: attention (expert_backbone.AttentionExpertBackbone)
+
+========== Phase 1: Expert Pretraining (paper-label routing) ==========
+Validation (paper-style): 5000 independent (topology, H) samples built once (seed=42); each epoch U_Val = mean sum-rate on this set (disjoint from training batches). eval_microbatch=32.
+Train SNR sampling: epoch (epoch = one SNR per epoch when using snr_db_range).
+Train random graph sampling: batch (epoch = one (K, RF, N) per epoch).
+Epoch number: 0
+Train Sum Rate (epoch mean): 10.627629
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.116519942812582
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.5651585826252936
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.0468313260777915
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.320483421868595
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 12.160729422455717
+Validation U_Val (mean over SNR points, used for U_Best / save): 5.841944539167995
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=0.5420, expert1=0.4580 (counts=[2710, 2290])
+Validation route ratio @ SNR 0 dB: expert0=0.0930, expert1=0.9070 (counts=[465, 4535])
+Validation route ratio @ SNR 5 dB: expert0=0.0000, expert1=1.0000 (counts=[0, 5000])
+Validation route ratio @ SNR 10 dB: expert0=0.0000, expert1=1.0000 (counts=[0, 5000])
+Saved new best U_Best checkpoint (U_Val=5.841945)
+Epoch number: 1
+Train Sum Rate (epoch mean): 4.089674
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.2969170981654614
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.78517706913638
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.280279704923308
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.493198921301056
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 12.326979272637741
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.03651041323279
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=0.5420, expert1=0.4580 (counts=[2710, 2290])
+Validation route ratio @ SNR 0 dB: expert0=0.0930, expert1=0.9070 (counts=[465, 4535])
+Validation route ratio @ SNR 5 dB: expert0=0.0000, expert1=1.0000 (counts=[0, 5000])
+Validation route ratio @ SNR 10 dB: expert0=0.0000, expert1=1.0000 (counts=[0, 5000])
+Saved new best U_Best checkpoint (U_Val=6.036510)
+Epoch number: 2

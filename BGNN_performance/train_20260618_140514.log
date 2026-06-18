@@ -1,0 +1,12 @@
+Training log file: ./BGNN_performance/train_20260618_140514.log
+Using device: 0
+CUDA available: True
+CUDA version: 12.1
+GPU name: NVIDIA GeForce RTX 4090
+MoE expert backbone: attention (expert_backbone.AttentionExpertBackbone)
+
+========== Phase 1: Expert Pretraining (paper-label routing) ==========
+Validation (paper-style): 5000 independent (topology, H) samples built once (seed=42); each epoch U_Val = mean sum-rate on this set (disjoint from training batches). eval_microbatch=32.
+Train SNR sampling: epoch (epoch = one SNR per epoch when using snr_db_range).
+Train random graph sampling: batch (epoch = one (K, RF, N) per epoch).
+Epoch number: 0

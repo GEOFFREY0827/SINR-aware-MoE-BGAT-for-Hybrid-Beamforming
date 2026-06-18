@@ -83,8 +83,8 @@ class MoE_BGAT(nn.Module):
     def disable_moe(self):
         self.moe_enabled = False
 
-    def enable_moe(self):
-        if not self.moe_enabled:
+    def enable_moe(self, sync_experts=True):
+        if not self.moe_enabled and sync_experts:
             self.experts[1].load_state_dict(self.experts[0].state_dict())
         self.moe_enabled = True
 

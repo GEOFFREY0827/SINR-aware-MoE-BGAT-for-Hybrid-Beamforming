@@ -1,3 +1,5 @@
+import os
+
 import numpy as np
 import random
 import torch
@@ -156,6 +158,145 @@ def Pretrain_Router(
         )
 
     DNN.router.eval()
+
+
+def Pretrain_Router_By_Expert_Rates(
+    DNN,
+    num_epochs=50,
+    num_batches=100,
+    batch_size=32,
+    user_range=(2, 8),
+    rf_range=(3, 8),
+    snr_db_range=(-10, 10),
+    num_ant_per_chain=4,
+    num_cl=5,
+    num_ray=2,
+    lr=1e-3,
+):
+    """
+    Train router with frozen experts.
+
+    For each (K, RF, SNR) mini-batch, compare mean final sum-rate of both experts on
+    random channels; the better expert becomes the label for that region.
+    """
+    if not hasattr(DNN, "router"):
+        raise ValueError("DNN has no router module.")
+    if not hasattr(DNN, "experts"):
+        raise ValueError("DNN has no experts module list.")
+    if not hasattr(DNN, "_build_router_input"):
+        raise ValueError("DNN has no _build_router_input method.")
+
+    if hasattr(DNN, "enable_moe"):
+        DNN.enable_moe(sync_experts=False)
+
+    for p in DNN.experts.parameters():
+        p.requires_grad_(False)
+    DNN.router.train()
+    opt = torch.optim.Adam(DNN.router.parameters(), lr=lr)
+
+    for ep in range(int(num_epochs)):
+        total_loss = 0.0
+        total_correct = 0
+        total_num = 0
+        total_expert1_rate = 0.0
+
+        for _ in range(int(num_batches)):
+            num_user, num_ant, num_rf = sample_random_graph_config(
+                num_ant_per_chain, user_range, rf_range
+            )
+            snr_db = random.uniform(float(snr_db_range[0]), float(snr_db_range[1]))
+            P_pow = float(10.0 ** (snr_db / 10.0))
+
+            temp_channel = channel_generate(
+                int(batch_size),
+                num_user,
+                num_ant,
+                num_cl=num_cl,
+                num_ray=num_ray,
+            ).to(device=device_num)
+            H_float = torch.cat([temp_channel.real, temp_channel.imag], dim=2).double()
+            F_init = F_init_generate(H_float, num_rf)
+
+            with torch.no_grad():
+                _, _, rate_iter0, _ = DNN.experts[0](H_float, F_init, num_rf, P_pow=P_pow)
+                _, _, rate_iter1, _ = DNN.experts[1](H_float, F_init, num_rf, P_pow=P_pow)
+                mean_rate0 = float(rate_iter0[:, 1, -1].mean().detach().cpu())
+                mean_rate1 = float(rate_iter1[:, 1, -1].mean().detach().cpu())
+
+            label = 1 if mean_rate1 > mean_rate0 else 0
+            total_expert1_rate += label
+
+            x = DNN._build_router_input(
+                num_user,
+                num_rf,
+                P_pow,
+                device_num,
+                torch.float64,
+            )
+            y = torch.tensor([label], dtype=torch.long, device=device_num)
+
+            logits = DNN.router(x)
+            loss = Fnn.cross_entropy(logits, y)
+
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+
+            pred = torch.argmax(logits, dim=-1)
+            total_correct += int((pred == y).sum().detach().cpu())
+            total_num += 1
+            total_loss += float(loss.detach().cpu())
+
+        avg_loss = total_loss / max(total_num, 1)
+        acc = total_correct / max(total_num, 1)
+        expert1_pick_rate = total_expert1_rate / max(total_num, 1)
+
+        print(
+            "Router Rate-Label Epoch %d: loss=%.6f, acc=%.4f, expert1_label_rate=%.4f"
+            % (ep, avg_loss, acc, expert1_pick_rate)
+        )
+
+    DNN.router.eval()
+
+
+def save_router_pretrained(DNN, path, user_range=None, rf_range=None, snr_db_range=None):
+    if not hasattr(DNN, "router"):
+        raise ValueError("DNN has no router module.")
+
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+
+    payload = {
+        "router_state_dict": DNN.router.state_dict(),
+        "temperature": float(getattr(DNN.router, "temperature", 1.0)),
+        "user_range": tuple(user_range) if user_range is not None else None,
+        "rf_range": tuple(rf_range) if rf_range is not None else None,
+        "snr_db_range": tuple(snr_db_range) if snr_db_range is not None else None,
+    }
+    torch.save(payload, path)
+    print("Saved router pretrain checkpoint:", path)
+
+
+def load_router_pretrained(DNN, path, strict=True):
+    if not hasattr(DNN, "router"):
+        raise ValueError("DNN has no router module.")
+    if not os.path.isfile(path):
+        raise FileNotFoundError("Router pretrain checkpoint not found: %s" % path)
+
+    ckpt = torch.load(path, map_location=device_num)
+    DNN.router.load_state_dict(ckpt["router_state_dict"], strict=strict)
+    if "temperature" in ckpt:
+        DNN.router.temperature = float(ckpt["temperature"])
+    DNN.router.eval()
+    print("Loaded router pretrain checkpoint:", path)
+    if any(k in ckpt for k in ("user_range", "rf_range", "snr_db_range")):
+        print(
+            "  checkpoint meta: user_range=%s, rf_range=%s, snr_db_range=%s"
+            % (ckpt.get("user_range"), ckpt.get("rf_range"), ckpt.get("snr_db_range"))
+        )
+    return ckpt
+
 
 def Update_FCCNN(DNN, num_Epoch, num_batch, batch_size, num_user, num_ant, SNR):
 

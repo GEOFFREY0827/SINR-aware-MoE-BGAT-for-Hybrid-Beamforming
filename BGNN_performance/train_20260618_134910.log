@@ -1,0 +1,356 @@
+Training log file: ./BGNN_performance/train_20260618_134910.log
+Using device: 0
+CUDA available: True
+CUDA version: 12.1
+GPU name: NVIDIA GeForce RTX 4090
+MoE expert backbone: attention (expert_backbone.AttentionExpertBackbone)
+Validation (paper-style): 5000 independent (topology, H) samples built once (seed=42); each epoch U_Val = mean sum-rate on this set (disjoint from training batches). eval_microbatch=32.
+Train SNR sampling: epoch (epoch = one SNR per epoch when using snr_db_range).
+Train random graph sampling: batch (epoch = one (K, RF, N) per epoch).
+Epoch number: 0
+Train Sum Rate (epoch mean): 8.404323
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.2438991992134971
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.7750652436148275
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.2188402350902985
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.492968768294283
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 12.37900084286334
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.021954857815248
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Saved new best U_Best checkpoint (U_Val=6.021955)
+Epoch number: 1
+Train Sum Rate (epoch mean): 2.2062778
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.3481636518882947
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.8916348924571964
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.25258981660732
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.33748704814174
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 11.960455128255177
+Validation U_Val (mean over SNR points, used for U_Best / save): 5.958066107469945
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 2
+Train Sum Rate (epoch mean): 5.302249
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.278095161143871
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.8397056772491704
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.325301550943389
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.659751201704932
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 12.65198879933993
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.150968478076258
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Saved new best U_Best checkpoint (U_Val=6.150968)
+Epoch number: 3
+Train Sum Rate (epoch mean): 2.2929542
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.3897847363014086
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.948405039206203
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.296835803377002
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.354550964877767
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 12.010526240384937
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.000020556829464
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 4
+Train Sum Rate (epoch mean): 6.1749306
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.2807014928169007
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.8575625434773704
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.381637544267695
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.791626055322803
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 12.908379557390857
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.2439814386551244
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Saved new best U_Best checkpoint (U_Val=6.243981)
+Epoch number: 5
+Train Sum Rate (epoch mean): 3.3879936
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.399531957131156
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.9738851922649703
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.351982799197059
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.480980184399112
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 12.35120892245053
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.111517811088566
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 6
+Train Sum Rate (epoch mean): 1.5252213
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.4430837701682047
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.949006473670415
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.124468160553012
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 7.908110859900736
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 11.351545479541379
+Validation U_Val (mean over SNR points, used for U_Best / save): 5.75524294876675
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 7
+Train Sum Rate (epoch mean): 8.131244
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.2405633833177108
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.791335404660975
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.303876214005426
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.710849799776787
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 12.630914510332147
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.135507862418609
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 8
+Train Sum Rate (epoch mean): 5.780175
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.340335835698919
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.9484545547191163
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.486193533415653
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.928931425960348
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 13.20690570479731
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.382164210918269
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Saved new best U_Best checkpoint (U_Val=6.382164)
+Epoch number: 9
+Train Sum Rate (epoch mean): 12.174682
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.2379692167508325
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.7597099404502203
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.188071571391266
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.518584555308866
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 12.828541981894038
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.106575453159044
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 10
+Train Sum Rate (epoch mean): 11.219765
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.2538773939310541
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.799364803364147
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.27906413829752
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.715465711155888
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 13.068963116278306
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.223347032605384
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 11
+Train Sum Rate (epoch mean): 3.9509485
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.2958252422163063
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.8639206539581648
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.356950111194305
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.778848928321155
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 13.054470717099061
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.270003130557798
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 12
+Train Sum Rate (epoch mean): 9.684787
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.3146774280594462
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.8990408908134517
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.40807900919533
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.873092926283956
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 13.242020123452079
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.347382075560853
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 13
+Train Sum Rate (epoch mean): 10.977503
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.3077914603085499
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.8871939123787707
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.398697718299745
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.899393953643202
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 13.28142932589956
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.354901274105966
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 14
+Train Sum Rate (epoch mean): 4.6818385
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.356750088764717
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.969387178231985
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.501018246612283
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.97958867581777
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 13.08560431850399
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.378469701586149
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 15
+Train Sum Rate (epoch mean): 5.0210714
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.3773886348646336
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.999634713047329
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.541587146055215
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 9.007593410031342
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 13.132062037767536
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.411653188353211
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Saved new best U_Best checkpoint (U_Val=6.411653)
+Epoch number: 16
+Train Sum Rate (epoch mean): 1.7213807
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.4457796118333797
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.998342549756426
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.3117126508815335
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.527871003921808
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 12.99986850361289
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.256714864001208
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 17
+Train Sum Rate (epoch mean): 2.8230953
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.4320889298468893
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 3.0467433952583556
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.513925550514464
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.921626767623124
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 13.199346171155577
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.422746162879681
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Saved new best U_Best checkpoint (U_Val=6.422746)
+Epoch number: 18
+Train Sum Rate (epoch mean): 3.3777337
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.4020049409406703
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 3.0290579724725775
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.551000487395874
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 9.019459182200134
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 13.242334779704825
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.448771472542816
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Saved new best U_Best checkpoint (U_Val=6.448771)
+Epoch number: 19
+Train Sum Rate (epoch mean): 12.426136
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.2935141249402564
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.845274291095894
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.275115219345628
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.616765325116141
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 13.119608256538303
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.230055443407244
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 20
+Train Sum Rate (epoch mean): 3.2719834
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.3307833982617534
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.901757840647111
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.352240902273519
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.70363486630687
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 12.9119873562863
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.24008087275511
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 21
+Train Sum Rate (epoch mean): 2.4972565
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.4052097511472728
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.980366444620448
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.373226095026772
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.655255082343876
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 13.021245964681423
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.287060667563959
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 22
+Train Sum Rate (epoch mean): 5.3258123
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.3094831254425219
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.867332404487437
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.31120340695941
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.630634505825864
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 12.851936929808438
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.194118074504734
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 23
+Train Sum Rate (epoch mean): 2.3940656
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.3897850662053584
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.923104155285413
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.216710491093787
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.284271142323288
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 12.420197591211753
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.046813689223919
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 24
+Train Sum Rate (epoch mean): 3.1463974
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.375818894639163
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.9546693132849007
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.376195157732472
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.6524281465702
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 12.90598580401298
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.253019463247943
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 25
+Train Sum Rate (epoch mean): 3.235402
+Validation U_Val @ SNR -10 dB (mean over 5000 samples): 1.3407334576964014
+Validation U_Val @ SNR -5 dB (mean over 5000 samples): 2.90399771495046
+Validation U_Val @ SNR 0 dB (mean over 5000 samples): 5.3170621914419005
+Validation U_Val @ SNR 5 dB (mean over 5000 samples): 8.602929294537864
+Validation U_Val @ SNR 10 dB (mean over 5000 samples): 12.808976663809313
+Validation U_Val (mean over SNR points, used for U_Best / save): 6.194739864487188
+Validation route ratio @ SNR -10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR -5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 0 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 5 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Validation route ratio @ SNR 10 dB: expert0=1.0000, expert1=0.0000 (counts=[5000, 0])
+Epoch number: 26
+Train Sum Rate (epoch mean): 1.539827

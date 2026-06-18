@@ -69,10 +69,20 @@ if torch.cuda.is_available():
 
 # MoE expert backbone: 'attention' = AttentionExpertBackbone, 'mlp' = MLPExpertBackbone
 EXPERT_BACKBONE = 'attention'
+RUN_TAG = 'Attention'
 
+# 三阶段训练：Expert(100) → Router(50) → Joint(50)
+EXPERT_PRETRAIN_EPOCHS = 100
+ROUTER_TRAIN_EPOCHS = 50
+JOINT_FINETUNE_EPOCHS = 50
 
-# 随机图训练：显式传入 user_range / rf_range（每�?mini-batch 采样 K、RF�?
-RUN_TAG = 'Baseline'
+EXPERT_PRETRAIN_LR = 1e-3
+ROUTER_TRAIN_LR = 1e-3
+JOINT_FINETUNE_LR = 1e-4
+JOINT_FINETUNE_ROUTER_LR = 5e-5
+JOINT_FINETUNE_TEMPERATURE = 1.5
+JOINT_MOE_BALANCE_WEIGHT = 0.0
+
 USER_RANGE = (2, 8)
 RF_RANGE = (3, 8)
 # 每个验证 SNR 上使用的 mini-batch 数（仅在不使用文献式独立验证集时用于�?epoch MC�?
@@ -114,24 +124,17 @@ TRAIN_RATE_EMA_DECAY = 0.0
 MOE_BALANCE_WEIGHT = 0.0
 # MoE 显式空间分区损失权重：让 router 直接学习�?user/RF/SNR 输入空间切成两块
 MOE_PARTITION_WEIGHT = 0.0
-# �?50 �?epoch 仅做�?expert 预热，之后再打开 MoE 路由
-MOE_WARMUP_EPOCHS = 50
+# 已去掉 Stage 1 expert 预热；MoE 从 expert 训练起即开启
+MOE_WARMUP_EPOCHS = 0
 P_pow = 10**(SNR/10)
 num_cl, num_ray,  = 5, 2
 
-# router 解冻后，用训练 sum-rate 微调；验证 sum-rate 负责 save best / early stop
-ROUTER_FINETUNE_EPOCHS = 20
-ROUTER_FINETUNE_LR = 1e-4
-ROUTER_FINETUNE_TEMPERATURE = 2.0
-ROUTER_FINETUNE_PATIENCE = None
-
-# Stage 5: 联合微调 router + experts，用真实 sum-rate 同时调路由边界和两个专家
-JOINT_FINETUNE_EPOCHS = 20
-JOINT_FINETUNE_LR = 1e-4            # expert 学习率，联合阶段调小以免破坏已训练专家
-JOINT_FINETUNE_ROUTER_LR = 5e-5    # router 学习率，比 expert 再小，路由边界缓慢移动
-JOINT_FINETUNE_PATIENCE = None
-JOINT_FINETUNE_TEMPERATURE = 1.5   # >1 让 softmax 更平滑，STE 回传到 router 的梯度更稳
-JOINT_MOE_BALANCE_WEIGHT = 0.0     # 若发现路由塌缩到单一 expert，设 0.01 左右
+ROUTER_PRETRAIN_CKPT = os.path.join(
+    dir,
+    'router_pretrain_K%d-%d_RF%d-%d_SNR%d_%d.pth'
+    % (USER_RANGE[0], USER_RANGE[1], RF_RANGE[0], RF_RANGE[1], int(SNR_DB_RANGE[0]), int(SNR_DB_RANGE[1])),
+)
+RETRAIN_ROUTER = False
 
 
 torch.cuda.empty_cache()
@@ -167,27 +170,9 @@ DNN = build_moe_bgat(
     snr_db_range=SNR_DB_RANGE,
     moe_warmup_epochs=MOE_WARMUP_EPOCHS,
 ).to(device=device_num)
-# hidden_channel = hidden_channel_generate_ZF(num_ant_per_chain, num_M).to(device=device_num)
-# DNN = BiGraph_net_ZF(num_ant_per_chain, num_M, num_iter, P_pow, hidden_channel).to(device=device_num)
-# hidden_channel = hidden_channel_generate_CNN(num_ant_per_chain, num_M).to(device=device_num)
-# loss_all = Update_Various_User(DNN, num_Epoch, num_batch, batch_size, num_user, num_ant, num_rf, SNR, num_iter)
-
-base_epochs = min(int(MOE_WARMUP_EPOCHS), int(num_Epoch))
-# expert_epochs = max(0, int(num_Epoch) - base_epochs)
-expert_epochs = max(0, 100)
-
-DNN.disable_moe()
-DNN.use_router_supervision = False
-DNN.force_paper_label_routing = False
 
 current_best_metric = float("-inf")
-
-loss_base, current_best_metric = Update(
-    DNN,
-    base_epochs,
-    num_batch,
-    batch_size,
-    SNR,
+_val_kwargs = dict(
     user_range=USER_RANGE,
     rf_range=RF_RANGE,
     snr_db_range=SNR_DB_RANGE,
@@ -204,166 +189,86 @@ loss_base, current_best_metric = Update(
     train_snr_sampling_mode=TRAIN_SNR_SAMPLING_MODE,
     train_graph_sampling_mode=TRAIN_GRAPH_SAMPLING_MODE,
     train_rate_ema_decay=TRAIN_RATE_EMA_DECAY,
-    moe_balance_weight=0.0,
-    moe_partition_weight=0.0,
-    router_supervised_weight=0.0,
     save_best_val=SAVE_BEST_VAL,
     early_stop_patience=EARLY_STOP_PATIENCE,
-    control_moe_by_epoch=True,
-    best_metric=current_best_metric
+    control_moe_by_epoch=False,
 )
 
-DNN.enable_moe()
+# ============================================================
+# Phase 1: Expert pretraining with paper-label hard routing
+# ============================================================
+print("\n========== Phase 1: Expert Pretraining (paper-label routing) ==========")
+DNN.enable_moe(sync_experts=False)
+for p in DNN.router.parameters():
+    p.requires_grad_(False)
+DNN.use_router_supervision = False
+DNN.force_paper_label_routing = True
 
-Pretrain_Router(
-    DNN,
-    num_epochs=50,
-    num_batches=100,
-    batch_size=256,
-    user_range=USER_RANGE,
-    rf_range=RF_RANGE,
-    snr_db_range=SNR_DB_RANGE,
-    lr=1e-3,
-)
+loss_experts = None
+if EXPERT_PRETRAIN_EPOCHS > 0:
+    loss_experts, current_best_metric = Update(
+        DNN,
+        EXPERT_PRETRAIN_EPOCHS,
+        num_batch,
+        batch_size,
+        SNR,
+        moe_balance_weight=0.0,
+        moe_partition_weight=0.0,
+        router_supervised_weight=0.0,
+        lr=EXPERT_PRETRAIN_LR,
+        train_loss_mode="iter",
+        best_metric=current_best_metric,
+        **_val_kwargs,
+    )
+
+# ============================================================
+# Phase 2: Router training with frozen experts (rate-based labels)
+# ============================================================
+print("\n========== Phase 2: Router Training (rate-based labels) ==========")
+DNN.force_paper_label_routing = False
+DNN.use_router_supervision = False
+
+router_loaded_from_ckpt = False
+if (not RETRAIN_ROUTER) and os.path.isfile(ROUTER_PRETRAIN_CKPT):
+    load_router_pretrained(DNN, ROUTER_PRETRAIN_CKPT)
+    router_loaded_from_ckpt = True
+    print("Loaded router checkpoint; skip Phase 2 rate-label training.")
+elif ROUTER_TRAIN_EPOCHS > 0:
+    Pretrain_Router_By_Expert_Rates(
+        DNN,
+        num_epochs=ROUTER_TRAIN_EPOCHS,
+        num_batches=num_batch,
+        batch_size=batch_size,
+        user_range=USER_RANGE,
+        rf_range=RF_RANGE,
+        snr_db_range=SNR_DB_RANGE,
+        num_ant_per_chain=num_ant_per_chain,
+        num_cl=num_cl,
+        num_ray=num_ray,
+        lr=ROUTER_TRAIN_LR,
+    )
+    save_router_pretrained(
+        DNN,
+        ROUTER_PRETRAIN_CKPT,
+        user_range=USER_RANGE,
+        rf_range=RF_RANGE,
+        snr_db_range=SNR_DB_RANGE,
+    )
 
 for p in DNN.router.parameters():
     p.requires_grad_(False)
 
-DNN.use_router_supervision = False
-DNN.force_paper_label_routing = False
-DNN.enable_moe()
-
-if expert_epochs > 0:
-    loss_experts, current_best_metric = Update(
-        DNN,
-        expert_epochs,
-        num_batch,
-        batch_size,
-        SNR,
-        user_range=USER_RANGE,
-        rf_range=RF_RANGE,
-        snr_db_range=SNR_DB_RANGE,
-        val_snr_db_list=VAL_SNR_DB_LIST,
-        num_val_batches=NUM_VAL_BATCHES,
-        val_num_independent_samples=VAL_NUM_INDEPENDENT_SAMPLES,
-        val_eval_microbatch=VAL_EVAL_MICROBATCH,
-        val_use_fixed_batches=VAL_USE_FIXED_BATCHES,
-        val_seed=VAL_SEED,
-        val_refresh_every_epochs=VAL_REFRESH_EVERY_EPOCHS,
-        val_checkpoint_metric=VAL_CHECKPOINT_METRIC,
-        val_report_unbiased_batches=VAL_REPORT_UNBIASED_BATCHES,
-        val_metric_ema_decay=VAL_METRIC_EMA_DECAY,
-        train_snr_sampling_mode=TRAIN_SNR_SAMPLING_MODE,
-        train_graph_sampling_mode=TRAIN_GRAPH_SAMPLING_MODE,
-        train_rate_ema_decay=TRAIN_RATE_EMA_DECAY,
-        moe_balance_weight=0.0,
-        moe_partition_weight=0.0,
-        router_supervised_weight=0.0,
-        save_best_val=SAVE_BEST_VAL,
-        early_stop_patience=EARLY_STOP_PATIENCE,
-        control_moe_by_epoch=False,
-        lr=1e-3,
-        train_loss_mode="iter",
-        best_metric=current_best_metric
-    )
-else:
-    loss_experts = None
-
 # ============================================================
-# Stage 4: unfreeze router, fine-tune router by true sum-rate
+# Phase 3: Joint router + expert fine-tuning (final sum-rate)
 # ============================================================
-
-if ROUTER_FINETUNE_EPOCHS > 0:
-    print("\n========== Router Sum-Rate Fine-Tuning ==========")
-
-    # 重要：不要 disable_moe()，否则再次 enable_moe() 可能把 expert1 重置成 expert0
-    DNN.enable_moe()
-    DNN.use_router_supervision = False
-    DNN.force_paper_label_routing = False
-
-    # 冻结两个专家，只微调 router。
-    # 这一步的目的：判断理论分区初始化后，router 能不能根据真实 sum-rate 自己修正边界。
-    for p in DNN.parameters():
-        p.requires_grad_(False)
-
-    for p in DNN.router.parameters():
-        p.requires_grad_(True)
-
-    # temperature 只影响 softmax 梯度平滑度；argmax 路由的前向选择不变。
-    # 预训练后 router 可能太 confident，设大一点可以避免梯度太小。
-    DNN.router.temperature = float(ROUTER_FINETUNE_TEMPERATURE)
-
-    loss_router_ft, current_best_metric = Update(
-        DNN,
-        ROUTER_FINETUNE_EPOCHS,
-        num_batch,
-        batch_size,
-        SNR,
-        user_range=USER_RANGE,
-        rf_range=RF_RANGE,
-        snr_db_range=SNR_DB_RANGE,
-        val_snr_db_list=VAL_SNR_DB_LIST,
-        num_val_batches=NUM_VAL_BATCHES,
-        val_num_independent_samples=VAL_NUM_INDEPENDENT_SAMPLES,
-        val_eval_microbatch=VAL_EVAL_MICROBATCH,
-        val_use_fixed_batches=VAL_USE_FIXED_BATCHES,
-        val_seed=VAL_SEED,
-        val_refresh_every_epochs=VAL_REFRESH_EVERY_EPOCHS,
-        val_checkpoint_metric=VAL_CHECKPOINT_METRIC,
-        val_report_unbiased_batches=VAL_REPORT_UNBIASED_BATCHES,
-        val_metric_ema_decay=VAL_METRIC_EMA_DECAY,
-        train_snr_sampling_mode=TRAIN_SNR_SAMPLING_MODE,
-        train_graph_sampling_mode=TRAIN_GRAPH_SAMPLING_MODE,
-        train_rate_ema_decay=TRAIN_RATE_EMA_DECAY,
-
-        # fine-tune router 时不要再拉回 paper label
-        moe_balance_weight=0.0,
-        moe_partition_weight=0.0,
-        router_supervised_weight=0.0,
-
-        # 验证 sum-rate 用于保存 best router
-        save_best_val=SAVE_BEST_VAL,
-        early_stop_patience=ROUTER_FINETUNE_PATIENCE,
-
-        # 已经手动 enable_moe，不要再按 epoch 控制
-        control_moe_by_epoch=False,
-
-        # 关键：直接用最终真实 sum-rate 微调 router
-        train_loss_mode="final_sum_rate",
-
-        # 只有 router 参数 requires_grad=True，所以这里实际只更新 router
-        lr=ROUTER_FINETUNE_LR,
-        router_lr=ROUTER_FINETUNE_LR,
-
-        best_metric=current_best_metric
-    )
-
-    # 推理/测试时恢复 temperature=1
-    DNN.router.temperature = 1.0
-
-    # 如果后面还要继续全模型训练，可以重新解冻；如果只是测试，可以不解冻
-    for p in DNN.parameters():
-        p.requires_grad_(True)
-
-else:
-    loss_router_ft = None
-
-# ============================================================
-# Stage 5: Joint Router + Expert Fine-Tuning (true sum-rate)
-# ============================================================
+loss_joint = None
 if JOINT_FINETUNE_EPOCHS > 0:
-    print("\n========== Joint Router + Expert Fine-Tuning ==========")
-
-    # 已经 enable，不要 disable 再 enable（否则 expert1 会被 expert0 覆盖）
-    DNN.enable_moe()
-    DNN.use_router_supervision = False
+    print("\n========== Phase 3: Joint Router + Expert Fine-Tuning ==========")
+    DNN.enable_moe(sync_experts=False)
     DNN.force_paper_label_routing = False
-
-    # 解冻全部参数：两个 expert + router 一起更新
+    DNN.use_router_supervision = False
     for p in DNN.parameters():
         p.requires_grad_(True)
-
-    # 平滑 router 梯度；前向仍是 STE 硬路由
     DNN.router.temperature = float(JOINT_FINETUNE_TEMPERATURE)
 
     loss_joint, current_best_metric = Update(
@@ -372,59 +277,28 @@ if JOINT_FINETUNE_EPOCHS > 0:
         num_batch,
         batch_size,
         SNR,
-        user_range=USER_RANGE,
-        rf_range=RF_RANGE,
-        snr_db_range=SNR_DB_RANGE,
-        val_snr_db_list=VAL_SNR_DB_LIST,
-        num_val_batches=NUM_VAL_BATCHES,
-        val_num_independent_samples=VAL_NUM_INDEPENDENT_SAMPLES,
-        val_eval_microbatch=VAL_EVAL_MICROBATCH,
-        val_use_fixed_batches=VAL_USE_FIXED_BATCHES,
-        val_seed=VAL_SEED,
-        val_refresh_every_epochs=VAL_REFRESH_EVERY_EPOCHS,
-        val_checkpoint_metric=VAL_CHECKPOINT_METRIC,
-        val_report_unbiased_batches=VAL_REPORT_UNBIASED_BATCHES,
-        val_metric_ema_decay=VAL_METRIC_EMA_DECAY,
-        train_snr_sampling_mode=TRAIN_SNR_SAMPLING_MODE,
-        train_graph_sampling_mode=TRAIN_GRAPH_SAMPLING_MODE,
-        train_rate_ema_decay=TRAIN_RATE_EMA_DECAY,
-
-        # 联合阶段：true sum-rate 直接驱动，不再回拉 paper label / partition
         moe_balance_weight=JOINT_MOE_BALANCE_WEIGHT,
         moe_partition_weight=0.0,
         router_supervised_weight=0.0,
-
-        save_best_val=SAVE_BEST_VAL,
-        early_stop_patience=JOINT_FINETUNE_PATIENCE,
-
-        # 已手动 enable_moe，不按 epoch 控制
-        control_moe_by_epoch=False,
-
-        # 直接最大化最终 sum-rate
-        train_loss_mode="final_sum_rate",
-
-        # expert 与 router 用不同学习率（依赖 Update 里已有的 router_lr 参数组逻辑）
         lr=JOINT_FINETUNE_LR,
         router_lr=JOINT_FINETUNE_ROUTER_LR,
-
+        train_loss_mode="final_sum_rate",
         best_metric=current_best_metric,
+        **_val_kwargs,
     )
-
     DNN.router.temperature = 1.0
-else:
-    loss_joint = None
 
-loss_list = [loss_base]
+loss_list = []
 
 if loss_experts is not None:
     loss_list.append(loss_experts)
 
-if loss_router_ft is not None:
-    loss_list.append(loss_router_ft)
-
 if loss_joint is not None:
     loss_list.append(loss_joint)
 
+
+if len(loss_list) == 0:
+    raise RuntimeError("No training phase was executed; check epoch settings.")
 
 loss_all = torch.cat(loss_list, dim=0)
 
