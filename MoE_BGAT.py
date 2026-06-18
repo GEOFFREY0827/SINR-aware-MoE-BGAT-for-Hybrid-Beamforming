@@ -59,9 +59,11 @@ class MoE_BGAT(nn.Module):
         self.snr_db_range = snr_db_range
         self.moe_warmup_epochs = int(moe_warmup_epochs)
         self.moe_enabled = False
+        rf_max = int(rf_range[1]) if rf_range is not None else 8
+        expert_kwargs = dict(rf_max=rf_max) if expert_cls is AttentionExpertBackbone else {}
         self.experts = nn.ModuleList([
-            expert_cls(num_ant_per_chain, num_M, num_iter, P_pow, channel),
-            expert_cls(num_ant_per_chain, num_M, num_iter, P_pow, channel),
+            expert_cls(num_ant_per_chain, num_M, num_iter, P_pow, channel, **expert_kwargs),
+            expert_cls(num_ant_per_chain, num_M, num_iter, P_pow, channel, **expert_kwargs),
         ])
         self.router = MoERouter(router_hidden_channels)
         self.load_balance_loss = None

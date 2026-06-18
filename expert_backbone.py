@@ -16,48 +16,85 @@ from BGNN_global_value import device_num_get
 
 device_num = device_num_get()
 
-FEAT_DIM = 7
+EDGE_FEAT_DIM = 4
 
 
-def _h_blocks(H, num_rf, npc):
+def beamspace_edge_feat(H, F, num_ant_per_chain, num_rf):
+    """Per-edge beamspace features [batch, user, rf, 4], fixed dim, updated with current F."""
     batch_size, num_user, num_ant_2 = H.shape
     num_ant = int(num_ant_2 / 2)
-    H_real_blk = H[:, :, :num_ant].reshape(batch_size, num_user, num_rf, npc)
-    H_imag_blk = H[:, :, num_ant: num_ant * 2].reshape(batch_size, num_user, num_rf, npc)
-    return torch.cat([H_real_blk, H_imag_blk], dim=-1)
+    apc = int(num_ant_per_chain)
+    rf = int(num_rf)
+    dtype = H.dtype
+
+    H_c = torch.complex(H[:, :, :num_ant], H[:, :, num_ant:])
+    F_c = torch.complex(F[:, :apc, :], F[:, apc:, :])
+    H_blk = H_c.reshape(batch_size, num_user, rf, apc)
+    F_rf = F_c.permute(0, 2, 1)
+
+    H_eff = torch.sum(H_blk.conj() * F_rf.unsqueeze(1), dim=-1)
+    h_norm_sq = torch.sum(H_blk.abs() ** 2, dim=-1).clamp_min(1e-12)
+    heff_norm_sq = (H_eff.abs() ** 2).clamp_min(0.0)
+
+    f_norm_sq = torch.sum(F_rf.abs() ** 2, dim=-1, keepdim=True).clamp_min(1e-12)
+    proj = F_rf.unsqueeze(1) * (H_eff / f_norm_sq.squeeze(-1)).unsqueeze(-1)
+    h_res = H_blk - proj
+    res_norm = torch.sqrt(torch.sum(h_res.abs() ** 2, dim=-1).clamp_min(0.0))
+    h_norm = torch.sqrt(h_norm_sq)
+    residual_ratio = (res_norm / h_norm).clamp(0.0, 1.0)
+
+    return torch.stack(
+        [
+            H_eff.real.to(dtype=dtype),
+            H_eff.imag.to(dtype=dtype),
+            torch.log1p(heff_norm_sq.to(dtype=dtype)),
+            residual_ratio.to(dtype=dtype),
+        ],
+        dim=-1,
+    )
 
 
-class BGNNFeatureEngineer:
-    def _extract_antenna_features(self, H_complex):
-        mag_sq = torch.abs(H_complex) ** 2
-        real_val, imag_val = H_complex.real, H_complex.imag
-        s = mag_sq.sum(dim=1, keepdim=True)
-        mx = mag_sq.max(dim=1, keepdim=True)[0]
-        mu = mag_sq.mean(dim=1, keepdim=True)
-        std = mag_sq.std(dim=1, keepdim=True, correction=0)
-        logm = torch.log1p(mu)
-        re_m = real_val.mean(dim=1, keepdim=True)
-        im_m = imag_val.mean(dim=1, keepdim=True)
-        return torch.cat([s, mx, mu, std, logm, re_m, im_m], dim=1).transpose(1, 2)
+def heff_user_rows_from_edge_feat(edge_feat, rf_max):
+    """Extract padded equivalent-channel rows [batch, user, 2*rf_max] from beamspace edge features."""
+    re_part = edge_feat[..., 0]
+    im_part = edge_feat[..., 1]
+    rows = torch.cat([re_part, im_part], dim=-1)
+    batch_size, num_user, row_dim = rows.shape
+    if row_dim < 2 * rf_max:
+        pad = torch.zeros(
+            batch_size,
+            num_user,
+            2 * rf_max - row_dim,
+            dtype=rows.dtype,
+            device=rows.device,
+        )
+        rows = torch.cat([rows, pad], dim=-1)
+    elif row_dim > 2 * rf_max:
+        rows = rows[:, :, : 2 * rf_max]
+    return rows
 
-    def _extract_user_features(self, H_complex):
-        mag_sq = torch.abs(H_complex) ** 2
-        real_val, imag_val = H_complex.real, H_complex.imag
-        s = mag_sq.sum(dim=2, keepdim=True)
-        mx = mag_sq.max(dim=2, keepdim=True)[0]
-        mu = mag_sq.mean(dim=2, keepdim=True)
-        std = mag_sq.std(dim=2, keepdim=True, correction=0)
-        logm = torch.log1p(mu)
-        re_m = real_val.mean(dim=2, keepdim=True)
-        im_m = imag_val.mean(dim=2, keepdim=True)
-        return torch.cat([s, mx, mu, std, logm, re_m, im_m], dim=-1)
 
-    def build_initial_features(self, H_complex):
-        return self._extract_antenna_features(H_complex), self._extract_user_features(H_complex)
+def _attention_channel_sizes(num_ant_per_chain, num_M, rf_max):
+    user_channel = torch.tensor(
+        [2 + num_M + EDGE_FEAT_DIM, 200, 200],
+        dtype=torch.float64,
+        device=device_num,
+    )
+    antenna_channel = torch.tensor(
+        [2 * num_ant_per_chain + num_M + EDGE_FEAT_DIM, 200, 200],
+        dtype=torch.float64,
+        device=device_num,
+    )
+    digital_channel = torch.tensor(
+        [2 + 2 * num_M + 2 * rf_max, 200, 200],
+        dtype=torch.float64,
+        device=device_num,
+    )
+    return user_channel, antenna_channel, digital_channel
 
 
 class AggAttention(nn.Module):
-    def __init__(self, pseudo_dim=FEAT_DIM, hid_dim=32):
+    def __init__(self, pseudo_dim=EDGE_FEAT_DIM, hid_dim=32):
         super().__init__()
         d = int(hid_dim)
         self.Wq = Lin(int(pseudo_dim), d, bias=False).double().to(device=device_num)
@@ -69,24 +106,14 @@ class AggAttention(nn.Module):
     def _tau(self):
         return torch.exp(torch.clamp(self.log_tau, min=-4.0, max=4.0)).clamp(min=0.15, max=20.0)
 
-    def scores(self, z_u, z_r):
-        Q = self.Wq(z_u)
-        K = self.Wk(z_r)
+    def scores(self, edge_feat):
+        Q = self.Wq(edge_feat)
+        K = self.Wk(edge_feat)
         return (Q * K).sum(dim=-1) * self.scale
 
-    def pool_b_over_rf(self, B, z_u, z_r):
-        B_k = B.permute(0, 2, 1, 3)
-        sum_out = B_k.sum(dim=2)
-        s = self.scores(z_u, z_r)
-        tau = self._tau().to(dtype=s.dtype, device=s.device)
-        w = Fnn.softmax(s / tau, dim=2)
-        attn_out = (w.unsqueeze(-1) * B_k).sum(dim=2)
-        alpha = torch.sigmoid(self.mix_logit).to(dtype=attn_out.dtype, device=attn_out.device)
-        return alpha * attn_out + (1.0 - alpha) * sum_out
-
-    def pool_c_over_user(self, C, z_u, z_r):
+    def pool_c_over_user(self, C, edge_feat):
         sum_out = C.sum(dim=1)
-        s = self.scores(z_u, z_r)
+        s = self.scores(edge_feat)
         tau = self._tau().to(dtype=s.dtype, device=s.device)
         w = Fnn.softmax(s / tau, dim=1)
         attn_out = (w.unsqueeze(-1) * C).sum(dim=1)
@@ -94,29 +121,27 @@ class AggAttention(nn.Module):
         return alpha * attn_out + (1.0 - alpha) * sum_out
 
 
-class EdgePseudoMLPs(nn.Module):
-    def __init__(self, num_ant_per_chain, pseudo_dim=FEAT_DIM, hid_dim=128):
-        super().__init__()
-        self.pseudo_dim = int(pseudo_dim)
-        in_dim = 2 * num_ant_per_chain + 2 * self.pseudo_dim
-        hid = int(hid_dim)
-        self.mlp_user = Seq(
-            Lin(in_dim, hid).double().to(device=device_num),
-            ReLU().double().to(device=device_num),
-            Lin(hid, self.pseudo_dim).double().to(device=device_num),
-        )
-        self.mlp_rf = Seq(
-            Lin(in_dim, hid).double().to(device=device_num),
-            ReLU().double().to(device=device_num),
-            Lin(hid, self.pseudo_dim).double().to(device=device_num),
-        )
+class UserUserAttention(nn.Module):
+    """Aggregate per-user RF summaries s_j with attention; values are s_j (no W_v)."""
 
-    def forward(self, h_local, z_u, z_r):
-        x = torch.cat(
-            [h_local.to(dtype=z_u.dtype, device=z_u.device), z_u, z_r],
-            dim=-1,
-        )
-        return self.mlp_user(x), self.mlp_rf(x)
+    def __init__(self, feat_dim, hid_dim=32):
+        super().__init__()
+        d = int(hid_dim)
+        self.Wq = Lin(int(feat_dim), d, bias=False).double().to(device=device_num)
+        self.Wk = Lin(int(feat_dim), d, bias=False).double().to(device=device_num)
+        self.scale = d ** -0.5
+        self.log_tau = nn.Parameter(torch.zeros((), dtype=torch.float64, device=device_num))
+
+    def _tau(self):
+        return torch.exp(torch.clamp(self.log_tau, min=-4.0, max=4.0)).clamp(min=0.15, max=20.0)
+
+    def forward(self, s):
+        q = self.Wq(s)
+        k = self.Wk(s)
+        scores = torch.bmm(q, k.transpose(1, 2)) * self.scale
+        tau = self._tau().to(dtype=scores.dtype, device=scores.device)
+        w = Fnn.softmax(scores / tau, dim=2)
+        return torch.bmm(w, s)
 
 
 def MLP(channels, batch_norm=True):
@@ -148,17 +173,32 @@ class User_message_generate(nn.Module):
             ]
         )
 
-    def forward(self, D, B, H, z_u=None, z_r=None, agg=None):
-        batch_size, num_user, num_ant_2 = H.size()
-        num_ant = int(num_ant_2 / 2)
+    def forward(self, D, B, H=None, edge_feat=None, edge_ctx=None, agg=None):
+        batch_size, num_user = B.shape[0], B.shape[2]
         num_rf = B.shape[1]
         apc = self.num_ant_per_chain
+        B_norm = torch.sum(B, dim=1)
 
-        if agg is not None and z_u is not None and z_r is not None:
-            B_norm = agg.pool_b_over_rf(B, z_u, z_r)
-        else:
-            B_norm = torch.sum(B, dim=1)
+        if edge_feat is not None:
+            edge_feat = edge_feat.to(dtype=D.dtype, device=D.device)
+            D_exp = D.unsqueeze(2).expand(batch_size, num_user, num_rf, 2).permute(1, 2, 0, 3).reshape(
+                num_user * num_rf * batch_size, 2
+            )
+            B_exp = B_norm.unsqueeze(2).expand(batch_size, num_user, num_rf, self.num_M).permute(1, 2, 0, 3).reshape(
+                num_user * num_rf * batch_size, self.num_M
+            )
+            edge_exp = edge_feat.permute(1, 2, 0, 3).reshape(
+                num_user * num_rf * batch_size, EDGE_FEAT_DIM
+            )
+            data_input = torch.cat([D_exp, B_exp, edge_exp], dim=1)
+            data_output = self.mlp(data_input)
+            return data_output.view(num_user, num_rf, batch_size, self.num_M).permute(2, 0, 1, 3)
 
+        if H is None:
+            raise ValueError("User_message_generate requires H when edge_feat is not provided.")
+
+        num_ant_2 = H.size(2)
+        num_ant = int(num_ant_2 / 2)
         H_r = H[:, :, :num_ant].reshape(batch_size, num_user, num_rf, apc)
         H_i = H[:, :, num_ant:num_ant_2].reshape(batch_size, num_user, num_rf, apc)
         D_exp = D.unsqueeze(2).expand(batch_size, num_user, num_rf, 2).permute(1, 2, 0, 3).reshape(
@@ -191,23 +231,38 @@ class Antenna_message_generate(nn.Module):
             ]
         )
 
-    def forward(self, C, F, H, z_u=None, z_r=None, agg=None):
-        batch_size, num_user, num_ant_2 = H.size()
-        num_ant = int(num_ant_2 / 2)
+    def forward(self, C, F, H=None, edge_feat=None, edge_ctx=None, agg=None):
+        batch_size = C.shape[0]
+        num_user = C.shape[1]
         num_rf = F.shape[2]
         apc = self.num_ant_per_chain
 
-        if agg is not None and z_u is not None and z_r is not None:
-            C_norm = agg.pool_c_over_user(C, z_u, z_r)
+        if agg is not None and edge_ctx is not None:
+            C_norm = agg.pool_c_over_user(C, edge_ctx)
         else:
             C_norm = torch.sum(C, dim=1)
 
-        H_r = H[:, :, :num_ant].reshape(batch_size, num_user, num_rf, apc)
-        H_i = H[:, :, num_ant:num_ant_2].reshape(batch_size, num_user, num_rf, apc)
         F_blk = F.permute(0, 2, 1).unsqueeze(2).expand(batch_size, num_rf, num_user, 2 * apc)
         C_blk = C_norm.unsqueeze(2).expand(batch_size, num_rf, num_user, self.num_M)
         F_sn = F_blk.permute(1, 2, 0, 3).reshape(num_rf * num_user * batch_size, 2 * apc)
         C_sn = C_blk.permute(1, 2, 0, 3).reshape(num_rf * num_user * batch_size, self.num_M)
+
+        if edge_feat is not None:
+            edge_feat = edge_feat.to(dtype=F.dtype, device=F.device)
+            edge_sn = edge_feat.permute(2, 1, 0, 3).reshape(
+                num_rf * num_user * batch_size, EDGE_FEAT_DIM
+            )
+            data_input = torch.cat([F_sn, C_sn, edge_sn], dim=1)
+            data_output = self.mlp(data_input)
+            return data_output.view(num_rf, num_user, batch_size, self.num_M).permute(2, 0, 1, 3)
+
+        if H is None:
+            raise ValueError("Antenna_message_generate requires H when edge_feat is not provided.")
+
+        num_ant_2 = H.size(2)
+        num_ant = int(num_ant_2 / 2)
+        H_r = H[:, :, :num_ant].reshape(batch_size, num_user, num_rf, apc)
+        H_i = H[:, :, num_ant:num_ant_2].reshape(batch_size, num_user, num_rf, apc)
         H_r_sn = H_r.permute(2, 1, 0, 3).reshape(num_rf * num_user * batch_size, apc)
         H_i_sn = H_i.permute(2, 1, 0, 3).reshape(num_rf * num_user * batch_size, apc)
         data_input = torch.cat([F_sn, C_sn, H_r_sn, H_i_sn], dim=1)
@@ -234,12 +289,12 @@ class Analogue_update(nn.Module):
         self.weight_1 = torch.nn.Parameter(torch.FloatTensor(1), requires_grad=True)
         self.weight_1.data.fill_(1.0)
 
-    def forward(self, C, F, F_0, z_u=None, z_r=None, agg=None):
+    def forward(self, C, F, F_0, edge_ctx=None, agg=None):
         batch_size = C.shape[0]
         num_rf = C.shape[2]
 
-        if agg is not None and z_u is not None and z_r is not None:
-            C_norm = agg.pool_c_over_user(C, z_u, z_r)
+        if agg is not None and edge_ctx is not None:
+            C_norm = agg.pool_c_over_user(C, edge_ctx)
         else:
             C_norm = torch.sum(C, dim=1)
 
@@ -259,10 +314,12 @@ class Analogue_update(nn.Module):
 
 
 class Digital_update(nn.Module):
-    def __init__(self, digital_channel, num_M, operation='mean'):
+    def __init__(self, digital_channel, num_M, operation='mean', user_user_attn=None, rf_max=8):
         super().__init__()
         self.num_M = num_M
+        self.rf_max = int(rf_max)
         self.digital_channel = digital_channel
+        self.user_user_attn = user_user_attn
         self.mlp = MLP(digital_channel)
         self.mlp = Seq(
             *[
@@ -274,16 +331,19 @@ class Digital_update(nn.Module):
             ]
         )
 
-    def forward(self, D, B, P_pow_normalized, D_0, z_u=None, z_r=None, agg=None):
+    def forward(self, D, B, P_pow_normalized, D_0, heff_rows=None):
         batch_size = B.shape[0]
         num_user = B.shape[2]
+        B_norm = torch.sum(B, dim=1)
 
-        if agg is not None and z_u is not None and z_r is not None:
-            B_norm = agg.pool_b_over_rf(B, z_u, z_r)
-        else:
-            B_norm = torch.sum(B, dim=1)
+        feat_parts = [D, B_norm]
+        if self.user_user_attn is not None:
+            feat_parts.append(self.user_user_attn(B_norm))
+        if heff_rows is not None:
+            feat_parts.append(heff_rows.to(dtype=D.dtype, device=D.device))
+        feat = torch.cat(feat_parts, dim=-1)
 
-        data_input = torch.cat([D, B_norm], dim=-1).reshape(batch_size * num_user, self.digital_channel[0])
+        data_input = feat.reshape(batch_size * num_user, self.digital_channel[0])
         dat_output = self.mlp(data_input)
         D_temp = dat_output.view(batch_size, num_user, 2)
         D_sum = torch.sum(D_temp, dim=1, keepdim=True)
@@ -368,45 +428,33 @@ class MLPExpertBackbone(nn.Module):
 
 
 class AttentionExpertBackbone(nn.Module):
-    """BGNN expert with learnable edge attention aggregation."""
+    """BGNN expert with beamspace edge features, RF->User attention, and user-user D update."""
 
-    def __init__(self, num_ant_per_chain, num_M, num_iter, P_pow, channel):
+    def __init__(self, num_ant_per_chain, num_M, num_iter, P_pow, channel, rf_max=8):
         super().__init__()
         self.num_ant_per_chain = num_ant_per_chain
         self.num_M = num_M
         self.P_pow = P_pow
         self.num_iter = num_iter
-        self.user_channel = channel[0, :]
-        self.antenna_channel = channel[1, :]
+        self.rf_max = int(rf_max)
         self.analogue_channel = channel[2, :]
-        self.digital_channel = channel[3, :]
-        self.edge_mlps = EdgePseudoMLPs(num_ant_per_chain, pseudo_dim=FEAT_DIM, hid_dim=128)
-        self.agg_attn = AggAttention(pseudo_dim=FEAT_DIM, hid_dim=32)
-        self._fe = BGNNFeatureEngineer()
+        user_channel, antenna_channel, digital_channel = _attention_channel_sizes(
+            num_ant_per_chain, num_M, self.rf_max
+        )
+        self.user_channel = user_channel
+        self.antenna_channel = antenna_channel
+        self.digital_channel = digital_channel
+        self.agg_attn = AggAttention(pseudo_dim=EDGE_FEAT_DIM, hid_dim=32)
+        self.user_user_attn = UserUserAttention(feat_dim=num_M, hid_dim=32)
         self.C_func = User_message_generate(self.num_ant_per_chain, self.user_channel, num_M)
         self.B_func = Antenna_message_generate(self.num_ant_per_chain, self.antenna_channel, num_M)
         self.F_func = Analogue_update(num_ant_per_chain, self.analogue_channel, num_M)
-        self.D_func = Digital_update(self.digital_channel, num_M)
-
-    def _init_edge_pseudo_from_H(self, H, num_rf, out_device, out_dtype=torch.float64):
-        batch_size, num_user, num_ant_2 = H.shape
-        num_ant = int(num_ant_2 / 2)
-        Rf = int(num_rf)
-        apc = self.num_ant_per_chain
-
-        Hc = torch.complex(
-            H[:, :, :num_ant].to(out_dtype),
-            H[:, :, num_ant:num_ant_2].to(out_dtype),
+        self.D_func = Digital_update(
+            digital_channel,
+            num_M,
+            user_user_attn=self.user_user_attn,
+            rf_max=self.rf_max,
         )
-        ant7, usr7 = self._fe.build_initial_features(Hc)
-        rf7 = ant7[:, :Rf * apc, :].reshape(batch_size, Rf, apc, FEAT_DIM).mean(dim=2)
-        z_u = usr7.unsqueeze(2).expand(batch_size, num_user, Rf, FEAT_DIM).to(
-            device=out_device, dtype=out_dtype
-        )
-        z_r = rf7.unsqueeze(1).expand(batch_size, num_user, Rf, FEAT_DIM).to(
-            device=out_device, dtype=out_dtype
-        )
-        return z_u, z_r
 
     def forward(self, H, F_1, num_rf, P_pow=None):
         batch_size, num_user, num_ant_2 = H.shape
@@ -425,17 +473,16 @@ class AttentionExpertBackbone(nn.Module):
         B = torch.randn([batch_size, Rf, num_user, self.num_M], dtype=torch.float64, device=device_num)
         Rate_iter = torch.zeros([batch_size, 2, self.num_iter], dtype=torch.float64, device=device_num)
 
-        z_u, z_r = self._init_edge_pseudo_from_H(H, Rf, out_device=device_num, out_dtype=torch.float64)
-
         for ni in np.arange(0, self.num_iter):
-            hloc = _h_blocks(H, Rf, apc).to(device=device_num, dtype=torch.float64)
-            z_u, z_r = self.edge_mlps(hloc, z_u, z_r)
-            C = self.C_func(D, B, H, z_u=z_u, z_r=z_r, agg=self.agg_attn)
-            F = self.F_func(C, F, F_0, z_u=z_u, z_r=z_r, agg=self.agg_attn)
+            edge_feat = beamspace_edge_feat(H, F, apc, Rf)
+            C = self.C_func(D, B, edge_feat=edge_feat)
+            F = self.F_func(C, F, F_0, edge_ctx=edge_feat, agg=self.agg_attn)
             Rate_1 = Sum_rate_cal(H, F, D, self.num_ant_per_chain, num_ant, num_ant_2)[2]
             Rate_iter[:, 0, ni] = Rate_1.squeeze()
-            B = self.B_func(C, F, H, z_u=z_u, z_r=z_r, agg=self.agg_attn)
-            D = self.D_func(D, B, P / self.num_ant_per_chain, D_0, z_u=z_u, z_r=z_r, agg=self.agg_attn)
+            B = self.B_func(C, F, edge_feat=edge_feat, edge_ctx=edge_feat, agg=self.agg_attn)
+            edge_feat_d = beamspace_edge_feat(H, F, apc, Rf)
+            heff_rows = heff_user_rows_from_edge_feat(edge_feat_d, self.rf_max)
+            D = self.D_func(D, B, P / self.num_ant_per_chain, D_0, heff_rows=heff_rows)
             F_2, V, Rate_2 = Sum_rate_cal(H, F, D, self.num_ant_per_chain, num_ant, num_ant_2)
             Rate_iter[:, 1, ni] = Rate_2.squeeze()
 
